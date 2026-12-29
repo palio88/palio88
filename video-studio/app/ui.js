@@ -392,8 +392,17 @@ const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload
 async function thumbnail() {
   pause(); await flush(); const { name } = P, spot = () => { const m = P.map[Math.max(0, P.map.findLastIndex(m => T >= m.at - .0005))]; return Math.min(m.end - .04, m.start + T - m.at); };
   let art = await S.still({ name }); if (!art) art = await S.still({ name, at: spot() }); if (P?.name !== name) return;
-  let [back, you] = await Promise.all([loadImg(art.frame), loadImg(art.you)]); const [W, H] = P.edit.format === 'landscape' ? [1280, 720] : SIZES[P.edit.format];
-  const st = { text: (P.publish?.thumbnail?.[0] || P.edit.title).slice(0, 40), color: P.board.accent, size: 100, x: .5, y: .3, px: 0, py: 0, zoom: 100, backdrop: 'blur', order: 'behind', line: 8, ...P.board.thumb };
+  let [back, cut] = await Promise.all([loadImg(art.frame), loadImg(art.you)]); const [W, H] = P.edit.format === 'landscape' ? [1280, 720] : SIZES[P.edit.format];
+  const st = { text: (P.publish?.thumbnail?.[0] || P.edit.title).slice(0, 40), color: P.board.accent, size: 100, x: .5, y: .24, px: 0, py: 0, zoom: 100, backdrop: 'blur', order: 'behind', line: 8, ...P.board.thumb };
+  // Keep only the person: drop faint leftovers, then any piece not joined to the largest one.
+  const you = el('canvas', { width: W, height: H }), yg = you.getContext('2d', { willReadFrequently: true }); yg.drawImage(cut, 0, 0, W, H); {
+    const px = yg.getImageData(0, 0, W, H), a = px.data, id = new Int32Array(W * H), stack = []; let n = 0, best = 0, most = 0;
+    for (let i = 0; i < id.length; i++) { if (id[i] || a[i * 4 + 3] < 100) continue; n++; let count = 0; id[i] = n; stack.push(i);
+      while (stack.length) { const p = stack.pop(), x = p % W; count++; for (const q of [x && p - 1, x < W - 1 && p + 1, p - W, p + W]) if (q !== false && q >= 0 && q < id.length && !id[q] && a[q * 4 + 3] >= 100) { id[q] = n; stack.push(q); } }
+      if (count > most) { most = count; best = n; } }
+    const near = i => { for (let y = -2; y <= 2; y++) for (let x = -2; x <= 2; x++) if (id[i + y * W + x] === best) return true; return false; }; // soft edge pixels stay
+    if (best) for (let i = 0; i < id.length; i++) if (a[i * 4 + 3] && id[i] !== best && !near(i)) a[i * 4 + 3] = 0;
+    yg.putImageData(px, 0, 0); }
   const c = el('canvas', { width: W, height: H, ariaLabel: 'Thumbnail. Drag the words or yourself to move them.' }), g = c.getContext('2d'); let edge = null, box = null;
   const outline = () => { // white cutout edge, made once per picture because it is the slow part
     edge = el('canvas', { width: W, height: H }); const e = edge.getContext('2d'); for (let i = 0; i < 24; i++) e.drawImage(you, Math.cos(i * Math.PI / 12) * st.line, Math.sin(i * Math.PI / 12) * st.line, W, H);
@@ -401,7 +410,7 @@ async function thumbnail() {
   const layout = () => { // break into the lines that allow the largest type
     const words = st.text.trim().toUpperCase().split(/\s+/), wide = l => { g.font = '800 100px Studio'; g.letterSpacing = '-3px'; return g.measureText(l).width; }; let best = { px: 0, lines: [''] };
     for (let n = 1; n <= Math.min(3, words.length); n++) { const goal = words.join(' ').length / n, lines = ['']; for (const w of words) { const l = lines.at(-1); if (l && (l + ' ' + w).length > goal + 2 && lines.length < n) lines.push(w); else lines[lines.length - 1] = l ? l + ' ' + w : w; }
-      const px = Math.min(W * .86 / Math.max(...lines.map(wide)) * 100, H * .62 / lines.length, H * .36); if (px > best.px) best = { px, lines }; }
+      const px = Math.min(W * .86 / Math.max(...lines.map(wide)) * 100, H * (st.order === 'behind' ? .42 : .62) / lines.length, H * .36); if (px > best.px) best = { px, lines }; }
     return { ...best, px: best.px * st.size / 100 }; };
   const words = () => { if (!st.text.trim()) { box = null; return; } const { px, lines } = layout(); g.font = `800 ${px}px Studio`; g.letterSpacing = -px * .03 + 'px'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
     box = { h: lines.length * px * .95, w: Math.max(...lines.map(l => g.measureText(l).width)) }; lines.forEach((l, i) => { const y = st.y * H + (i - (lines.length - 1) / 2) * px * .95; g.lineWidth = px * .13; g.strokeStyle = '#0c0e12'; g.strokeText(l, st.x * W, y); g.fillStyle = st.color; g.fillText(l, st.x * W, y); }); };
