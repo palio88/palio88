@@ -7,7 +7,7 @@ description: Edit a talking-head recording into a finished short video - cut sil
 
 Work in `video-studio/`. Run `python3 studio.py doctor` first; if anything is missing, `npm run setup`.
 To work on videos from the Rough Cut app, set `STUDIO_LIBRARY` to its shared folder; projects are then in
-`$STUDIO_LIBRARY/Projects`. `suggest <name>` is the app's "Let Claude choose"; you can style scenes yourself instead.
+`$STUDIO_LIBRARY/Projects`. `suggest <name>` is the app's "Let Claude edit"; you can style scenes yourself instead.
 Never commit footage, `projects/` or renders: the repository may be public.
 
 1. **Import.** `python3 studio.py new <name> <footage>` (`--format portrait|landscape|square`).
@@ -24,17 +24,29 @@ Never commit footage, `projects/` or renders: the repository may be public.
 
 ## Storyboard fields
 
-Top level: `captions` (true/false), `accent` (`#rrggbb`), `scenes`. A scene runs until the next one's `start`,
-in seconds of `cut.mp4`; the first starts at 0. Line starts up with `cut-words.json`.
+Top level, besides `scenes`:
+
+| Field | Values |
+|---|---|
+| `captions`, `accent`, `cap_size`, `cap_place` | true/false; `#rrggbb`; `s` `m` `l`; `low` `middle` |
+| `motion` | `ease` soft/snappy/smooth/bouncy, `rise` px, `blur` px, `speed` seconds |
+| `pool`, `photos` | picture files; placed ones as `{id, file, at, dur, style}` with style full/card/side |
+| `fx` | `{id, kind, at}`: whoosh, pop, boom, beat, ding, click |
+| `music`, `levels` | one file; `voice` `music` `fx` in percent |
+
+Add files with `asset <name> <files>` (or `--music <file>`); it prints the paths to use. Times are seconds of the cut.
+
+Scenes: A scene runs until the next one's `start`,
+in seconds of the cut; the first starts at 0. Line starts up with `cut-words.json`.
 
 | Field | Values |
 |---|---|
 | `id` | unique; letters, digits, `-`, `_` |
 | `visual` | `none`, `behind` (big `text` behind the person, 1-3 words), `prompt` (`text` types into a bar), `card` (`text` + `subtext`), `wall` (3x3 images), `ring` (rotating images) |
 | `y` | for `behind`: top of the text, in % of frame height (default 9). Look at a frame and set it so the head overlaps the lower part of the text |
-| `images` | paths inside the project folder, for `wall`/`ring`; omitted = frames from this video |
-| `grade` | `golden`, `moody` or null; `reveal: true` wipes it on |
+| `images` | paths inside the project folder, for `wall`/`ring`; omitted = the pool, or frames from this video |
+| `grade` | `golden`, `moody`, `cool`, `vivid`, `mono` or null; `reveal: true` wipes it on |
 | `exit` | `throw` flings the frame off screen |
 | `captions` | `false` hides captions in this scene |
 
-For a look not listed, extend `scene_html` in `studio.py`. For alternate hooks, make one project per hook.
+For a look not listed, extend `app/scene.js`, which draws both the app preview and the render. For alternate hooks, make one project per hook.

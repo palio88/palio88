@@ -37,12 +37,12 @@ function studio(label, args) {
   return new Promise((resolve, reject) => {
     const p = spawn(PY, [path.join(ENGINE, 'studio.py'), ...args], { env: env(), cwd: ENGINE, detached: !isWin, windowsHide: true });
     job = { p, label, cancelled: false };
-    let err = '', buf = '';
+    let err = '', buf = '', result = true;
     const send = (done, total, what) => win && !win.isDestroyed() && win.webContents.send('progress', { label, done, total, what });
     send(0, 1, label);
     p.stdout.on('data', d => {
       buf += d; const lines = buf.split('\n'); buf = lines.pop();
-      for (const l of lines) { const m = l.match(/^@progress (\d+)\/(\d+) (.*)/); if (m) send(+m[1], +m[2], m[3].trim()); }
+      for (const l of lines) { const m = l.match(/^@progress (\d+)\/(\d+) (.*)/); if (m) send(+m[1], +m[2], m[3].trim()); if (l.startsWith('@result ')) result = JSON.parse(l.slice(8)); }
     });
     p.stderr.on('data', d => { err = (err + d).slice(-4000); });
     p.on('error', e => { job = null; reject(new Error('The video engine did not start: ' + e.message)); });
@@ -50,7 +50,7 @@ function studio(label, args) {
       const cancelled = job && job.cancelled; job = null;
       unlock(args);
       if (win && !win.isDestroyed()) win.webContents.send('progress', null);
-      if (code === 0) resolve(true);
+      if (code === 0) resolve(result);
       else reject(new Error(cancelled ? 'Stopped.' : (err.trim().replace(/^error: /, '') || 'Something went wrong.')));
     });
   });
@@ -88,9 +88,19 @@ const api = {
   },
   open(name) {
     const d = dir(name), f = x => path.join(d, x);
-    const map = readJson(f('cut-map.json'), null);
-    return { name, edit: readJson(f('edit.json')), board: readJson(f('storyboard.json'), null), words: readJson(f('cut-words.json'), []),
-      cutIds: map && map.map(m => m.id), proxy: url(f('work/proxy.mp4')), cut: url(f('cut.mp4')), final: url(f('final.mp4')) };
+    return { name, base: pathToFileURL(d).href + '/', edit: readJson(f('edit.json')), board: readJson(f('storyboard.json'), null),
+      words: readJson(f('words.json'), []), map: readJson(f('cut-map.json'), null), peaks: readJson(f('work/peaks.json'), []),
+      proxy: url(f('work/proxy.mp4')), final: url(f('final.mp4')) };
+  },
+  async pickFiles(kind) {
+    const music = kind === 'music';
+    const r = await dialog.showOpenDialog(win, { properties: music ? ['openFile'] : ['openFile', 'multiSelections'], filters: [music
+      ? { name: 'Music', extensions: ['mp3', 'm4a', 'wav', 'aac', 'flac', 'ogg'] } : { name: 'Pictures', extensions: ['jpg', 'jpeg', 'png', 'webp', 'heic', 'gif', 'tif', 'tiff'] }] });
+    return r.canceled ? [] : r.filePaths;
+  },
+  async addFiles({ name, files, music }) {
+    dir(name);
+    return studio('Adding files', ['asset', ...(music ? ['--music'] : []), '--', name, ...files.map(String)]);
   },
   async pickFootage() {
     const r = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Video', extensions: ['mp4', 'mov', 'm4v', 'mkv', 'webm', 'avi', 'mts'] }] });
@@ -112,12 +122,24 @@ const api = {
     await studio('Importing', ['new', '--title=' + title, '--format', format, '--', name, String(file)]);
     return name;
   },
-  cut({ name, keep }) {
-    dir(name);
-    if (!keep.length) throw new Error('Keep at least one line.');
-    return studio('Cutting', ['cut', name, '--keep', keep.map(Number).join(',')]);
+  // Saves edits. A change to kept lines or words also reworks the timing, which takes a moment but no rendering.
+  async save({ name, board, keep, words }) {
+    const f = x => path.join(dir(name), x);
+    if (keep && !keep.length) throw new Error('Keep at least one line.');
+    if (board) writeJson(f('storyboard.json'), board);
+    if (words) writeJson(f('words.json'), words);
+    if (keep || words) {
+      const edit = readJson(f('edit.json')), on = new Set(keep || edit.segments.filter(s => s.keep).map(s => s.id));
+      const w = readJson(f('words.json'), []);
+      for (const s of edit.segments) {
+        s.keep = on.has(s.id);
+        s.text = w.filter(x => x.text && (x.start + x.end) / 2 >= s.start && (x.start + x.end) / 2 < s.end).map(x => x.text).join(' ');
+      }
+      writeJson(f('edit.json'), edit);
+      await studio('Updating', ['cut', name, '--quiet']);
+    }
+    return true;
   },
-  saveBoard({ name, board }) { writeJson(path.join(dir(name), 'storyboard.json'), board); },
   render(name) { dir(name); return studio('Making your video', ['render', name]); },
   suggest(name) { dir(name); return studio('Asking Claude', ['suggest', name]); },
   stop,
@@ -132,7 +154,7 @@ app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(
 app.whenReady().then(() => {
   const icon = path.join(__dirname, 'icon.png');
   if (isMac && app.dock) app.dock.setIcon(icon);
-  win = new BrowserWindow({ width: 1180, height: 820, minWidth: 760, minHeight: 560, icon, title: 'Rough Cut', backgroundColor: '#f3f4f6',
+  win = new BrowserWindow({ width: 1480, height: 920, minWidth: 1120, minHeight: 740, icon, title: 'Rough Cut', backgroundColor: '#0c0e12',
     autoHideMenuBar: true, webPreferences: { preload: path.join(__dirname, 'preload.js') } });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', e => e.preventDefault());

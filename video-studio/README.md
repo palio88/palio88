@@ -6,7 +6,17 @@ rendering all run on the machine Claude Code runs on, with no paid API.
 
 ## Rough Cut, the desktop app
 
-Three steps: tick the lines to keep, pick a look, make the video. Nothing to type but titles.
+One screen: script, pictures, motion, sound, color and scenes around a live preview, over a layered timeline.
+
+- **Script:** untick a line to cut it, or click the words to fix a subtitle. Pauses are gone from the start.
+- **Pictures:** drop them in the window, click one to place it, drag it on the timeline to move it or its edge to stretch it.
+- **Scenes:** choose what appears (words behind you, typing, card, photo wall or ring). `S` splits at the playhead.
+- **Motion, Sound, Color:** how things arrive, effects and music with levels, and six looks.
+- **Let Claude edit** fills in visuals and sounds; one Undo takes it all back.
+- Space plays, arrows step a frame, Delete removes the selected item, Cmd/Ctrl+Z undoes.
+
+The preview and the finished video are drawn by the same code (`app/scene.js`). The one difference: words "behind you"
+sit in front in the preview, because the cutout is made with the final video.
 
 **Install** (once per computer, about 3 GB, no admin rights):
 
@@ -24,7 +34,7 @@ Everyone who can open that folder sees the same videos; nobody else can. The dri
 Editing runs on the computer you are using, so the drive must be mounted as a normal folder (in Finder or File
 Explorer). One computer at a time can work on a given video.
 
-"Let Claude choose" uses the Claude Code installed and signed in on that computer, and sends it the transcript, never
+"Let Claude edit" uses the Claude Code installed and signed in on that computer, and sends it the transcript, never
 the video. Each person should use their own account. Everything else works without Claude.
 
 To update, run the installer again. To remove it, delete the app and the `Rough Cut Engine` folder in

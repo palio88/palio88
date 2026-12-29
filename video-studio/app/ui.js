@@ -1,158 +1,364 @@
-const S = window.studio, $ = id => document.getElementById(id), view = $('view');
-let P = null, step = 1, player = null, saving = null;
-
+const S = window.studio, $ = id => document.getElementById(id), view = $('view'), RC = window.RoughCut;
 function el(tag, props = {}, ...kids) {
   const { on, ...rest } = props, n = document.createElement(tag);
-  for (const [k, v] of Object.entries(rest)) k in n ? n[k] = v : n.setAttribute(k, v);
+  for (const [k, v] of Object.entries(rest)) if (v != null) { if (k in n && k !== 'style') n[k] = v; else n.setAttribute(k, v); }
   for (const [k, f] of Object.entries(on || {})) n.addEventListener(k, f);
-  n.append(...kids.filter(x => x != null && x !== false));
-  return n;
+  n.append(...kids.flat().filter(x => x != null && x !== false && x !== '')); return n;
 }
+const btn = (text, click, cls = '', props = {}) => el('button', { type: 'button', className: cls, on: { click: guard(click) }, ...props }, text);
+const svg = (d, s = 14) => { const n = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); n.setAttribute('viewBox', '0 0 24 24'); n.setAttribute('width', s); n.setAttribute('height', s); const p = document.createElementNS(n.namespaceURI, 'path'); p.setAttribute('d', d); p.setAttribute('fill', 'currentColor'); n.append(p); return n; };
+const PLAY = 'M7 4v16l13-8z', PAUSE = 'M6 4h4v16H6zM14 4h4v16h-4z';
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), uid = () => Math.random().toString(36).slice(2, 8), clone = x => JSON.parse(JSON.stringify(x));
 const mmss = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
-function toast(msg) { $('toast').textContent = msg; $('toast').hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => $('toast').hidden = true, 9000); }
+const code = t => { const f = Math.round(t * 100); return `${String(Math.floor(f / 6000)).padStart(2, '0')}:${String(Math.floor(f / 100) % 60).padStart(2, '0')}.${String(f % 100).padStart(2, '0')}`; };
+function toast(msg) { $('toast').textContent = msg; $('toast').hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { $('toast').hidden = true; }, 8000); }
+$('toast').onclick = () => { $('toast').hidden = true; };
 const guard = f => async (...a) => { try { return await f(...a); } catch (e) { toast(e.message); } };
-S.onProgress(p => {
-  $('busy').hidden = !p;
-  if (p) { $('busyWhat').textContent = p.what; $('busyBar').value = p.done / p.total || 0; if (document.activeElement !== $('busyStop')) $('busyStop').focus(); }
-});
-$('busyStop').onclick = () => S.stop();
-$('brand').onclick = guard(async () => { await flush(); home(); });
-$('toast').onclick = () => $('toast').hidden = true;
+const dialog = (cls, ...kids) => { const d = $('dialog'); d.className = cls; d.replaceChildren(...kids); d.showModal(); return d; };
 
-// ---- home ----
+let P = null;          // the open project
+let job = null;        // what the engine is doing
+S.onProgress(p => { job = p && p.label !== 'Updating' && p.label !== 'Adding files' ? p : null; drawBar(); if (P) view.firstChild.inert = !!job; });
+
+// ---------- home ----------
 async function home() {
-  P = null; player = null; $('steps').hidden = true;
-  const h = await S.home();
-  const pick = guard(async () => { if (await S.pickLibrary()) home(); });
-  if (!h.library) return view.replaceChildren(el('div', { className: 'panel page' }, el('h1', {}, 'Where should videos live?'),
-    el('p', {}, 'Pick a folder on your shared drive. Anyone who opens Rough Cut and picks the same folder sees the same videos.'),
-    el('button', { className: 'go', on: { click: pick } }, 'Choose folder')));
-  if (!h.ok) return view.replaceChildren(el('div', { className: 'panel page' }, el('h1', {}, "Can't find your video folder"),
-    el('p', {}, `${h.library} isn't available. Connect to your drive, then try again.`),
-    el('div', { className: 'row' }, el('button', { className: 'go', on: { click: guard(home) } }, 'Try again'), el('button', { on: { click: pick } }, 'Choose another folder'))));
-  const drop = el('button', { className: 'drop', on: {
-    click: guard(async () => { const f = await S.pickFootage(); if (f) setup(f); }),
-    dragover: e => { e.preventDefault(); drop.classList.add('over'); }, dragleave: () => drop.classList.remove('over'),
-    drop: e => { e.preventDefault(); drop.classList.remove('over'); const f = e.dataTransfer.files[0]; if (f) setup(S.pathOf(f)); } } },
-    'Start a new video', el('small', {}, 'Drop a recording here, or click to choose one'));
-  view.replaceChildren(drop, el('h2', { style: 'margin-top:32px' }, 'Your videos'),
-    h.projects.length ? el('div', { className: 'grid' }, ...h.projects.map(p => el('button', { className: 'proj', on: { click: guard(() => open(p.name)) } },
-      el('img', { src: p.thumb || '', alt: '' }), el('div', {}, el('b', {}, p.title), el('span', {}, `${p.step}, ${mmss(p.duration)} recorded`)))))
-      : el('p', {}, 'Nothing here yet. Your first video will show up here.'),
-    el('footer', {}, `Saved in ${h.library}`, el('button', { on: { click: pick } }, 'Change folder')));
+  if (P) { await flush(); pause(); P = null; }
+  drawBar();
+  const h = await S.home(), pick = async () => { if (await S.pickLibrary()) await home(); };
+  if (!h.library) return view.replaceChildren(el('div', { className: 'home-page' }, el('div', { className: 'empty' }, el('h1', {}, 'Choose where your videos live'),
+    el('p', {}, 'Pick a folder on your shared drive. Everyone who opens Rough Cut and picks that folder works on the same videos.'), btn('Choose folder', pick, 'go'))));
+  if (!h.ok) return view.replaceChildren(el('div', { className: 'home-page' }, el('div', { className: 'empty' }, el('h1', {}, 'Your video folder is offline'),
+    el('p', {}, `${h.library} can't be reached. Connect to your drive, then reload.`), el('div', { className: 'row' }, btn('Reload', home, 'go'), btn('Choose another folder', pick)))));
+  const start = async () => { const f = await S.pickFootage(); if (f) setup(f); };
+  view.replaceChildren(el('div', { className: 'home-page' }, el('div', { className: 'top' }, el('h1', {}, 'Videos'), btn('New video', start, 'go', { id: 'new' })),
+    h.projects.length ? el('div', { className: 'grid' }, h.projects.map(p => el('button', { className: 'proj', on: { click: guard(() => open(p.name)) } }, el('img', { src: p.thumb || '', alt: '' }), el('b', {}, p.title), el('span', { className: 'num' }, `${mmss(p.duration)}, ${p.step === 'Finished' ? 'finished' : 'in progress'}`))))
+      : el('div', { className: 'empty' }, el('h1', {}, 'Drop a recording here'), el('p', {}, 'Rough Cut takes out the pauses, writes the subtitles and lays everything on a timeline.')),
+    el('div', { className: 'where' }, h.library, btn('Change', pick, 'bare'))));
 }
-document.addEventListener('dragover', e => e.preventDefault());
-document.addEventListener('drop', e => e.preventDefault());
-
 function setup(file) {
-  const guess = file.split(/[\\/]/).pop().replace(/\.[^.]+$/, '');
-  const title = el('input', { type: 'text', value: guess, maxLength: 80 });
-  const shape = (v, a, b, checked) => el('label', {}, el('input', { type: 'radio', name: 'shape', value: v, checked }), ' ' + a, el('small', {}, b));
-  view.replaceChildren(el('form', { className: 'panel page', on: { submit: guard(async e => {
-    e.preventDefault();
-    const name = await S.create({ file, title: title.value, format: document.querySelector('[name=shape]:checked').value });
-    await open(name);
+  const title = el('input', { type: 'text', value: file.split(/[\\/]/).pop().replace(/\.[^.]+$/, ''), maxLength: 80 });
+  const shape = (v, name, w, h, checked) => el('label', {}, el('input', { type: 'radio', name: 'shape', value: v, checked }), el('i', { style: `width:${w}px;height:${h}px` }), name);
+  const d = dialog('', el('form', { on: { submit: guard(async e => {
+    e.preventDefault(); const format = d.querySelector('[name=shape]:checked').value; d.close(); view.firstChild.inert = true;
+    try { await open(await S.create({ file, title: title.value, format })); } finally { if (view.firstChild) view.firstChild.inert = !!job; }
   }) } }, el('h1', {}, 'New video'), el('label', { className: 'field' }, el('span', {}, 'Name'), title),
-    el('fieldset', { className: 'shapes' }, el('legend', {}, 'Shape'), shape('landscape', 'YouTube', 'Wide, 16:9', true), shape('portrait', 'Shorts', 'Tall, 9:16'), shape('square', 'Square', '1:1')),
-    el('div', { className: 'row' }, el('button', { className: 'go' }, 'Import and find the pauses'), el('button', { type: 'button', on: { click: home } }, 'Cancel'))));
+    el('fieldset', { className: 'shapes', ariaLabel: 'Shape' }, shape('landscape', 'YouTube', 72, 41, true), shape('portrait', 'Shorts', 37, 66), shape('square', 'Square', 52, 52)),
+    el('div', { className: 'row' }, el('button', { className: 'go' }, 'Create'), btn('Cancel', () => d.close()))));
   title.select();
 }
+let drags = 0;
+addEventListener('dragenter', () => { drags++; document.body.classList.add('dropping'); });
+addEventListener('dragleave', () => { if (--drags <= 0) { drags = 0; document.body.classList.remove('dropping'); } });
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', guard(async e => {
+  e.preventDefault(); drags = 0; document.body.classList.remove('dropping');
+  const files = [...e.dataTransfer.files].map(f => S.pathOf(f)); if (!files.length || job) return;
+  if (!P) return setup(files[0]);
+  const music = files.filter(f => /\.(mp3|m4a|wav|aac|flac|ogg)$/i.test(f)), pics = files.filter(f => /\.(jpe?g|png|webp|heic|gif|tiff?)$/i.test(f));
+  if (music.length) await addMusic(music.slice(0, 1)); if (pics.length) await addPhotos(pics);
+  if (!music.length && !pics.length) toast('Drop pictures or music here. For a new recording, go back to Videos first.');
+}));
 
-// ---- project ----
-async function open(name, at) {
-  P = await S.open(name);
-  if (!P.edit) throw new Error('This video could not be opened.');
-  step = at || (P.final ? 3 : P.cut ? 2 : 1);
-  show();
+// ---------- project state ----------
+const LOOKS = { none: 'Just you', behind: 'Behind you', prompt: 'Typing', card: 'Card', wall: 'Photo wall', ring: 'Photo ring' };
+const NEEDS = ['behind', 'prompt', 'card'];
+const GRADES = { '': ['Natural', ''], golden: ['Golden', 'sepia(.28) saturate(1.3) contrast(1.05)'], moody: ['Moody', 'saturate(.72) brightness(.86) contrast(1.06)'], cool: ['Cool', 'hue-rotate(-8deg) saturate(.95) brightness(1.01) contrast(1.04)'], vivid: ['Vivid', 'saturate(1.35) contrast(1.1)'], mono: ['Mono', 'grayscale(1) contrast(1.12)'] };
+const SIZES = { landscape: [1920, 1080], portrait: [1080, 1920], square: [1080, 1080] };
+const FX = ['whoosh', 'pop', 'boom', 'beat', 'ding', 'click'];
+let sel = {}, undo = [], redo = [], timer = null, chain = Promise.resolve(), zoom = 0;
+const D = {};          // editor elements
+
+async function load(name) {
+  const p = await S.open(name);
+  if (!p.edit || !p.board || !p.map) throw new Error('This video could not be opened.');
+  const b = p.board; b.photos ||= []; b.fx ||= []; b.pool ||= []; b.motion = { ...RC.MOTION, ...b.motion }; b.levels = { voice: 100, music: 20, fx: 60, ...b.levels };
+  P = p; derive();
 }
-function show() {
-  $('steps').hidden = false;
-  $('steps').replaceChildren(...['1. Cut', '2. Style', '3. Finish'].map((t, i) => {
-    const b = el('button', { disabled: i > 0 && !P.cut, on: { click: guard(async () => { await flush(); await open(P.name, i + 1); }) } }, t);
-    if (step === i + 1) b.setAttribute('aria-current', 'step');
-    return b;
+function derive() {
+  const last = P.map.at(-1); P.total = last.at + last.end - last.start; P.cut = [];
+  for (const m of P.map) for (const w of P.words) { const mid = (w.start + w.end) / 2; if (w.text && mid >= m.start && mid < m.end) P.cut.push({ text: w.text, start: Math.max(0, w.start - m.start) + m.at, end: Math.min(m.end, w.end) - m.start + m.at }); }
+}
+const scenes = () => P.board.scenes, sceneEnd = i => i + 1 < scenes().length ? scenes()[i + 1].start : P.total;
+const sceneAt = t => Math.max(0, scenes().findLastIndex(s => t >= s.start - .001)), wordsIn = (a, b) => P.cut.filter(w => (w.start + w.end) / 2 >= a && (w.start + w.end) / 2 < b);
+const kept = () => P.edit.segments.filter(s => s.keep).map(s => s.id), snap = () => clone({ board: P.board, keep: kept(), words: P.words });
+let lastKey = '', lastAt = 0;
+function mark(key = '') { const now = Date.now(); if (!key || key !== lastKey || now - lastAt > 1200) { undo.push(snap()); if (undo.length > 80) undo.shift(); redo = []; } lastKey = key; lastAt = now; }
+function save() { clearTimeout(timer); timer = setTimeout(guard(flush), 350); }
+function flush() { if (!timer) return chain; clearTimeout(timer); timer = null; const { name, board } = P, b = clone(board); return queue(() => S.save({ name, board: b })); }
+function queue(f) { const r = chain.then(f); chain = r.catch(() => {}); return r; }
+// change the storyboard; key groups quick repeats (sliders, typing) into one undo step
+function edit(f, key, ...draws) { mark(key); f(P.board); save(); built = null; (draws.length ? draws : [drawPanels]).forEach(d => d()); drawTracks(); frame(); drawBar(); }
+async function retime(change) {
+  await flush(); const { name } = P;
+  await queue(() => S.save({ name, ...change })); if (P?.name !== name) return;
+  const keepT = T; await load(name); built = null; seek(Math.min(keepT, P.total)); drawAll();
+}
+async function travel(from, to) {
+  if (!from.length || job) return; await flush(); to.push(snap()); const s = from.pop(), now = to.at(-1), { name } = P;
+  if (JSON.stringify([s.keep, s.words]) !== JSON.stringify([now.keep, now.words])) await queue(() => S.save({ name, keep: s.keep, words: s.words }));
+  await queue(() => S.save({ name, board: s.board })); const t = T; await load(name); lastKey = ''; built = null; seek(Math.min(t, P.total)); drawAll();
+}
+
+// ---------- playback ----------
+let T = 0, seg = 0, playing = false, built = null, drawScene = null, seenT = 0;
+const music = new Audio(); music.loop = true;
+const sounds = Object.fromEntries(FX.map(k => [k, new Audio(`sfx/${k}.wav`)]));
+function ding(kind) { const a = sounds[kind].cloneNode(); a.volume = clamp(P.board.levels.fx / 100, 0, 1); a.play().catch(() => {}); }
+function seek(t) {
+  T = clamp(t, 0, P.total); seenT = T; seg = Math.max(0, P.map.findLastIndex(m => T >= m.at - .0005));
+  D.video.currentTime = Math.min(P.map[seg].end - .02, P.map[seg].start + T - P.map[seg].at); if (playing) syncMusic(); frame();
+}
+function syncMusic() { if (P.board.music && music.duration) music.currentTime = T % music.duration; }
+function play() {
+  if (T > P.total - .05) seek(0); playing = true; D.video.volume = clamp(P.board.levels.voice / 100, 0, 1); D.video.play().catch(() => {});
+  if (P.board.music) { music.volume = clamp(P.board.levels.music / 100, 0, 1); syncMusic(); music.play().catch(() => {}); }
+  D.play.replaceChildren(svg(PAUSE)); D.play.ariaLabel = 'Pause'; requestAnimationFrame(tick);
+}
+function pause() { playing = false; D.video?.pause(); music.pause(); D.play?.replaceChildren(svg(PLAY)); if (D.play) D.play.ariaLabel = 'Play'; }
+function tick() {
+  if (!playing || !P) return;
+  const v = D.video, m = P.map[seg];
+  if (!v.seeking) {
+    if (v.currentTime >= m.end - .015 || v.ended) { if (++seg >= P.map.length) { seg--; T = P.total; pause(); return frame(); } T = P.map[seg].at; if (Math.abs(P.map[seg].start - v.currentTime) > .03) v.currentTime = P.map[seg].start; if (v.paused) v.play().catch(() => {}); }
+    else T = Math.max(m.at, m.at + v.currentTime - m.start);
+  }
+  for (const f of P.board.fx) if (f.at >= seenT && f.at < T) ding(f.kind);
+  seenT = Math.max(seenT, T); frame(true); requestAnimationFrame(tick);
+}
+const capStyle = () => { const [W, H] = SIZES[P.edit.format], b = P.board, [px, low] = W > H ? [60, 8] : [76, 20]; return { px: Math.round(px * ({ s: .78, l: 1.3 }[b.cap_size] || 1)), bottom: b.cap_place === 'middle' ? 42 : low }; };
+function frame(follow) {
+  const b = P.board, i = sceneAt(T), s = scenes()[i], end = sceneEnd(i), [W, H] = SIZES[P.edit.format];
+  if (built !== i) {
+    built = i; D.graded.style.display = s.grade ? '' : 'none'; D.graded.style.backdropFilter = GRADES[s.grade || ''][1]; D.graded.style.clipPath = '';
+    drawScene = RC.build({ frame: D.frame, under: D.under, over: D.over, caps: D.caps, graded: s.grade ? D.graded : null }, {
+      ...s, W, H, dur: end - s.start, accent: b.accent, motion: b.motion, images: (s.images || b.pool).map(f => P.base + f), captions: b.captions !== false && s.captions !== false, cap: capStyle(),
+      words: wordsIn(s.start, end).map(w => ({ text: w.text, at: Math.max(0, w.start - s.start) })),
+      photos: b.photos.filter(p => p.at < end && p.at + p.dur > s.start).map(p => ({ src: P.base + p.file, style: p.style || 'full', at: p.at - s.start, dur: p.dur })) });
+    D.note.textContent = s.visual === 'behind' ? 'The words go behind you in the finished video' : `${W} × ${H}, 30 fps`;
+  }
+  drawScene(T - s.start); D.code.textContent = code(T);
+  const x = T * pps(); D.head.style.left = x + 'px';
+  if (follow && (x > D.lanes.scrollLeft + D.lanes.clientWidth - 40 || x < D.lanes.scrollLeft)) D.lanes.scrollLeft = x - 60;
+  const id = P.map[Math.max(0, P.map.findLastIndex(m => T >= m.at - .0005))].id;
+  if (id !== frame.id) { frame.id = id; for (const r of D.script.children) { const on = +r.dataset.id === id; r.classList.toggle('now', on); if (on && follow) r.scrollIntoView({ block: 'nearest' }); } }
+}
+
+// ---------- editor ----------
+async function open(name) { await load(name); sel = { scene: scenes()[0].id }; undo = []; redo = []; T = 0; seg = 0; zoom = 0; layout(); drawAll(); seek(0); }
+function panel(name, color, extra, cls = '') { const body = el('div', { className: cls }), n = el('section', { className: 'panel' + (cls.includes('scroll') ? ' grow' : ''), style: `--c:var(--${color})` }, el('header', {}, el('h2', {}, name), extra), body); return [n, body]; }
+function layout() {
+  const [W, H] = SIZES[P.edit.format], full = 'rc-full';
+  D.video = el('video', { className: full, src: P.proxy, preload: 'auto', playsInline: true });
+  D.graded = el('div', { className: full }); D.under = el('div', { className: full }); D.over = el('div', { className: full }); D.caps = el('div', { className: full });
+  D.frame = el('div', { className: full }, D.video, D.graded, D.under, D.over);
+  D.canvas = el('div', { className: 'rc-canvas' + (W > H ? '' : ' rc-tall'), style: `width:${W}px;height:${H}px` }, D.frame, D.caps);
+  D.holder = el('div', { className: 'holder' }, D.canvas); D.fit = el('div', { className: 'fit' }, D.holder); D.note = el('span');
+  const add = guard(async () => { const f = await S.pickFiles('photos'); if (f.length) await addPhotos(f); });
+  let photos, script, motion, sound, color, sc;
+  [photos, D.photos] = panel('Pictures', 'photos', btn('Add', add, 'bare', { ariaLabel: 'Add pictures' }), 'scroll');
+  D.kept = el('span', { className: 'num' }); [script, D.script] = panel('Script', 'script', D.kept, 'scroll'); D.capbar = el('div', { className: 'capbar' }); script.append(D.capbar);
+  [motion, D.motion] = panel('Motion', 'motion'); [sound, D.sound] = panel('Sound', 'sound');
+  [color, D.color] = panel('Color', 'color'); [sc, D.scenes] = panel('Scenes', 'scenes', btn('Split here', split, 'bare', { title: 'Split at the playhead (S)' }));
+  D.play = btn('', () => playing ? pause() : play(), 'play', { ariaLabel: 'Play', title: 'Space' }); D.play.append(svg(PLAY));
+  D.code = el('span', { style: 'font-variant-numeric:tabular-nums' }); D.total = el('span', { className: 'num' });
+  D.zoom = el('input', { type: 'range', min: 0, max: 1, step: .01, value: 0, ariaLabel: 'Zoom timeline', on: { input: () => { zoom = +D.zoom.value; drawTracks(); frame(true); } } });
+  D.inner = el('div', { className: 'inner' }); D.head = el('div', { className: 'head' }); D.lanes = el('div', { className: 'lanes' }, D.inner);
+  const names = [['Cuts', 'ink', 1], ['Pictures', 'photos'], ['Overlay', 'overlay'], ['Subtitles', 'script'], ['Effects', 'sound'], ['Voice', 'sound'], ['Music', 'scenes']];
+  view.replaceChildren(el('div', { className: 'desk' + (W > H ? '' : ' tall') },
+    el('div', { className: 'panels' }, el('div', { className: 'col' }, photos), el('div', { className: 'col' }, script), el('div', { className: 'col rolls' }, motion, sound), el('div', { className: 'col rolls' }, color, sc)),
+    el('div', { className: 'view' }, D.fit, el('div', { className: 'under-view' }, D.note)),
+    el('div', { className: 'time' }, el('div', { className: 'tools' }, btn('Undo', () => travel(undo, redo), 'bare', { id: 'undo' }), btn('Redo', () => travel(redo, undo), 'bare', { id: 'redo' }), el('div', { className: 'mid' }, D.play, D.code, D.total), 'Zoom', D.zoom),
+      el('div', { className: 'tracks' }, el('div', { className: 'names' }, names.map(([n, c, big]) => el('div', { className: big ? 'big' : '', style: `--c:var(--${c})` }, n))), D.lanes))));
+  new ResizeObserver(() => { if (!P || !D.fit.isConnected) return; const k = Math.min(D.fit.clientWidth / W, D.fit.clientHeight / H); D.holder.style.width = W * k + 'px'; D.holder.style.height = H * k + 'px'; D.canvas.style.transform = `scale(${k})`; drawTracks(); frame(); }).observe(D.fit);
+}
+function drawAll() { drawPanels(); drawScript(); drawTracks(); drawBar(); frame.id = null; frame(); }
+function drawPanels() { drawCaps(); drawPhotos(); drawMotion(); drawSound(); drawColor(); drawScenes(); }
+function drawBar() {
+  const bar = $('bar'), logo = el('button', { className: 'home', ariaLabel: 'All videos', title: 'All videos', id: 'brand', disabled: !!job, on: { click: guard(home) } }, el('img', { src: 'icon.png', alt: '' }));
+  const status = job && el('div', { className: 'status', role: 'status' }, el('i'), el('span', {}, job.what), el('progress', job.total > 1 ? { max: job.total, value: job.done } : {}), btn('Stop', () => S.stop(), '', { id: 'stop' }));
+  if (!P) return bar.replaceChildren(logo, el('b', {}, 'Rough Cut'), el('div', { className: 'gap' }), status || '');
+  bar.replaceChildren(logo, el('b', {}, P.edit.title), el('div', { className: 'gap' }), ...(status ? [status] : [claude || '', P.final ? btn('Watch last version', () => finished(), 'bare') : '', btn('Let Claude edit', suggest, '', { disabled: !!claude }), btn('Make video', make, 'go', { disabled: !!claude })]));
+  if ($('undo')) { $('undo').disabled = !undo.length; $('redo').disabled = !redo.length; }
+}
+
+function drawPhotos() {
+  const b = P.board, cur = b.photos.find(p => p.id === sel.photo);
+  D.photos.replaceChildren(...(cur ? [chips({ full: 'Full screen', card: 'Card', side: P.edit.format === 'landscape' ? 'Beside you' : 'Above you' }, cur.style || 'full', v => edit(() => { cur.style = v; }, '')), el('div', { className: 'chips' }, btn('Remove from video', () => remove()))] : []),
+    b.pool.length ? el('p', { className: 'hint' }, 'Click one to place it at the playhead.') : el('p', { className: 'hint' }, 'Drop pictures anywhere in this window to cover your cuts.'),
+    el('div', { className: 'pool' }, b.pool.map(f => el('button', { className: cur?.file === f ? 'on' : '', ariaLabel: 'Place ' + f.split('/').pop(), on: { click: () => placePhoto(f) } }, el('img', { src: P.base + f, alt: '' })))));
+}
+async function addPhotos(files) { await flush(); const got = await queue(() => S.addFiles({ name: P.name, files })); edit(b => b.pool.push(...got)); }
+async function addMusic(files) { await flush(); const [f] = await queue(() => S.addFiles({ name: P.name, files, music: true })); edit(b => { b.music = f; }); }
+function placePhoto(file) { const id = uid(), at = Math.min(T, Math.max(0, P.total - .5)); edit(b => { b.photos.push({ id, file, at: +at.toFixed(3), dur: +Math.min(3, P.total - at).toFixed(3), style: 'full' }); sel = { ...sel, photo: id, fx: null }; }); }
+
+function drawCaps() {
+  const b = P.board, on = b.captions !== false;
+  D.capbar.replaceChildren(el('div', { className: 'row' }, check('Subtitles', on, v => edit(x => { x.captions = v; }, '', drawCaps)), on && el('label', { className: 'tick' }, el('input', { type: 'color', value: b.accent, on: { input: e => edit(x => { x.accent = e.target.value; }, 'accent', nothing) } }), 'Highlight')),
+    ...(on ? [el('div', { className: 'row' }, chips({ s: 'S', m: 'M', l: 'L' }, b.cap_size || 'm', v => edit(x => { x.cap_size = v; }, '', drawCaps)), chips({ low: 'Low', middle: 'Middle' }, b.cap_place || 'low', v => edit(x => { x.cap_place = v; }, '', drawCaps)))] : []));
+}
+function drawScript() {
+  D.kept.textContent = `${mmss(P.total)} of ${mmss(P.edit.duration)}`;
+  D.script.replaceChildren(...P.edit.segments.map(s => {
+    const text = el('textarea', { value: s.text, rows: 1, ariaLabel: 'Subtitle text', spellcheck: false, readOnly: !s.keep, on: { change: guard(() => rewrite(s, text.value)), keydown: e => { if (e.key === 'Enter') { e.preventDefault(); text.blur(); } } } });
+    const box = el('input', { type: 'checkbox', checked: s.keep, ariaLabel: 'Keep this line', on: { change: guard(async () => {
+      const keep = P.edit.segments.filter(x => x === s ? box.checked : x.keep).map(x => x.id); if (!keep.length) { box.checked = true; throw new Error('Keep at least one line.'); }
+      mark(); await retime({ keep }); }) } });
+    const go = el('button', { className: 't num', title: s.reason || 'Go to this line', on: { click: () => { const m = P.map.find(m => m.id === s.id); if (m) seek(m.at); } } }, mmss(s.start));
+    const row = el('div', { className: 'line' + (s.keep ? '' : ' off') }, box, go, text); row.dataset.id = s.id; return row;
   }));
-  [cutStep, styleStep, finishStep][step - 1]();
-  scrollTo(0, 0);
 }
-const head = (title, text, ...btns) => el('div', { className: 'head' }, el('div', {}, el('h1', {}, title), el('p', {}, text)), el('div', { className: 'row' }, ...btns));
+// Retype a line but keep each word's timing: only the part that changed is re-spread over the time it covers.
+async function rewrite(s, value) {
+  const idx = P.words.flatMap((w, i) => { const m = (w.start + w.end) / 2; return w.text && m >= s.start && m < s.end ? [i] : []; }), old = idx.map(i => P.words[i]), next = value.trim().split(/\s+/).filter(Boolean);
+  let a = 0, z = 0; while (a < old.length && a < next.length && old[a].text === next[a]) a++;
+  while (z < old.length - a && z < next.length - a && old.at(-1 - z).text === next.at(-1 - z)) z++;
+  if (a === old.length && a === next.length) return;
+  const gone = old.slice(a, old.length - z), fresh = next.slice(a, next.length - z), from = gone[0]?.start ?? old[a - 1]?.end ?? s.start, to = Math.max(from + .05, gone.at(-1)?.end ?? old[old.length - z]?.start ?? s.end);
+  const put = fresh.map((text, i) => gone.length === fresh.length ? { ...gone[i], text } : { text, start: +(from + (to - from) * i / fresh.length).toFixed(3), end: +(from + (to - from) * (i + 1) / fresh.length).toFixed(3) });
+  mark(); const words = P.words.filter(w => !gone.includes(w)).concat(put).sort((x, y) => x.start - y.start); await retime({ words });
+}
 
-function cutStep() {
-  const segs = P.edit.segments, video = el('video', { src: P.proxy, controls: true, preload: 'auto' }), len = el('b');
-  player = video;
-  const rows = segs.map(s => {
-    const box = el('input', { type: 'checkbox', checked: s.keep, ariaLabel: 'Keep: ' + s.text, on: { change: () => { s.keep = box.checked; draw(); } } });
-    return el('div', { className: 'line' }, box, el('button', { className: 'say', title: 'Play from here', on: { click: () => { video.currentTime = s.start; video.play(); } } },
-      s.text || '(no words)', el('small', {}, mmss(s.start) + (s.reason ? ' · ' + s.reason : ''))));
+const chips = (map, value, pick) => el('div', { className: 'chips' }, Object.entries(map).map(([k, t]) => el('button', { type: 'button', className: k === value ? 'on' : '', ariaPressed: String(k === value), on: { click: () => pick(k) } }, t)));
+function slider(name, value, min, max, step, show, set) {
+  const out = el('output', {}, show(value)), r = el('input', { type: 'range', min, max, step, value, ariaLabel: name, on: { input: () => { out.textContent = show(+r.value); set(+r.value); } } });
+  return el('label', { className: 'slide' }, name, r, out);
+}
+const nothing = () => {};
+function drawMotion() {
+  const m = P.board.motion, ns = 'http://www.w3.org/2000/svg', g = document.createElementNS(ns, 'svg'), f = RC.EASES[m.ease]; g.setAttribute('viewBox', '0 0 200 78'); g.setAttribute('class', 'curve'); g.setAttribute('preserveAspectRatio', 'none');
+  const pts = Array.from({ length: 61 }, (_, i) => `${4 + i * 3.2},${(70 - f(i / 60) * 56).toFixed(1)}`).join(' ');
+  const p = document.createElementNS(ns, 'polyline'); for (const [k, v] of Object.entries({ points: pts, fill: 'none', stroke: 'var(--c)', 'stroke-width': 2.5, 'vector-effect': 'non-scaling-stroke' })) p.setAttribute(k, v); g.append(p);
+  const set = k => v => edit(b => { b.motion[k] = v; }, 'motion' + k, nothing);
+  D.motion.replaceChildren(g, chips({ soft: 'Soft', snappy: 'Snappy', smooth: 'Smooth', bouncy: 'Bouncy' }, m.ease, v => edit(b => { b.motion.ease = v; })),
+    slider('Rise', m.rise, 0, 240, 5, v => v + ' px', set('rise')), slider('Blur', m.blur, 0, 30, 1, v => v + ' px', set('blur')), slider('Speed', m.speed, .1, 1.5, .05, v => v.toFixed(2) + ' s', set('speed')));
+}
+function drawSound() {
+  const b = P.board, cur = b.fx.find(x => x.id === sel.fx), lv = (n, k) => slider(n, b.levels[k], 0, 100, 1, v => v + '%', v => { edit(x => { x.levels[k] = v; }, 'lv' + k, nothing); if (k === 'voice') D.video.volume = v / 100; if (k === 'music') music.volume = v / 100; });
+  const want = b.music ? P.base + b.music : ''; if (music.dataset.src !== want) { music.dataset.src = want; if (want) music.src = want; else { music.pause(); music.removeAttribute('src'); } }
+  D.sound.replaceChildren(el('div', { className: 'chips' }, FX.map(k => btn(k[0].toUpperCase() + k.slice(1), () => { ding(k); if (cur) edit(() => { cur.kind = k; }); else { const id = uid(); edit(x => { x.fx.push({ id, kind: k, at: +T.toFixed(3) }); sel = { ...sel, fx: id, photo: null }; }); } }, cur?.kind === k ? 'on' : '', { title: cur ? 'Change the selected effect' : 'Add at the playhead' })), cur && btn('Remove', () => remove(), 'bare')),
+    lv('Voice', 'voice'), lv('Music', 'music'), lv('Effects', 'fx'),
+    el('div', { className: 'row', style: 'margin-top:10px' }, b.music ? [el('span', { className: 'num', style: 'overflow:hidden;text-overflow:ellipsis' }, b.music.split('/').pop().replace(/\.\w+$/, '')), btn('Remove music', () => edit(x => { delete x.music; }), 'bare')] : btn('Add music', async () => { const f = await S.pickFiles('music'); if (f.length) await addMusic(f); })));
+}
+let whole = false;
+function drawColor() {
+  const b = P.board, s = scenes().find(x => x.id === sel.scene) || scenes()[0], thumb = `url("${P.base}thumb.jpg")`;
+  D.color.replaceChildren(el('div', { className: 'swatches' }, Object.entries(GRADES).map(([k, [n, f]]) => { const i = el('i'); i.style.backgroundImage = thumb; i.style.filter = f; return el('button', { type: 'button', className: (s.grade || '') === k ? 'on' : '', ariaPressed: String((s.grade || '') === k), on: { click: () => edit(() => { for (const x of whole ? scenes() : [s]) { x.grade = k || null; if (!k) delete x.reveal; } }) } }, i, n); })),
+    check('Apply to the whole video', whole, v => { whole = v; }), s.grade ? check('Wipe in', s.reveal, v => edit(() => { if (v) s.reveal = true; else delete s.reveal; })) : '');
+}
+const check = (text, on, set) => el('label', { className: 'tick' }, el('input', { type: 'checkbox', checked: !!on, on: { change: e => set(e.target.checked) } }), text);
+
+function drawScenes() {
+  const keep = D.scenes.closest('.col').scrollTop;
+  D.scenes.replaceChildren(...scenes().map((s, i) => {
+    const line = wordsIn(s.start, sceneEnd(i)).map(w => w.text).join(' ') || 'No words', on = s.id === sel.scene, v = s.visual || 'none';
+    const n = el('div', { className: 'sc' + (on ? ' on' : '') }, el('button', { type: 'button', ariaExpanded: String(on), on: { click: () => pickScene(s.id) } }, el('span', { className: 'num' }, i + 1), el('span', {}, on ? line : line.slice(0, 60), v !== 'none' && el('small', {}, LOOKS[v]))));
+    n.dataset.id = s.id; if (!on) return n;
+    const type = (k, label) => el('input', { type: 'text', value: s[k] || '', placeholder: label, ariaLabel: label, maxLength: 140, on: { input: e => edit(() => { if (e.target.value) s[k] = e.target.value; else delete s[k]; }, 'text' + k + s.id, nothing) } });
+    n.append(el('div', { className: 'more' }, chips(LOOKS, v, k => { if ((k === 'wall' || k === 'ring') && !P.board.pool.length) return toast('Add some pictures first.'); edit(() => { s.visual = k; if (NEEDS.includes(k) && !s.text) s.text = line.split(' ').slice(0, k === 'behind' ? 2 : 5).join(' ').replace(/[.,!?]+$/, ''); }); seek(Math.min(s.start + 1, (s.start + sceneEnd(i)) / 2)); }),
+      NEEDS.includes(v) && type('text', v === 'behind' ? 'One to three big words' : 'Text'), v === 'card' && type('subtext', 'Smaller text, optional'),
+      v === 'behind' && slider('Height', s.y ?? 9, 0, 70, 1, x => x + '%', x => edit(() => { s.y = x; }, 'y' + s.id, nothing)),
+      check('Throw off screen at the end', s.exit, x => edit(() => { if (x) s.exit = 'throw'; else delete s.exit; })), i > 0 && el('div', { style: 'margin-top:8px' }, btn('Join with previous', () => { const prev = scenes()[i - 1].id; edit(b => { b.scenes.splice(i, 1); sel = { scene: prev }; }); }, 'bare'))));
+    return n;
+  })); D.scenes.closest('.col').scrollTop = keep;
+}
+function pickScene(id, go = true) { sel = { scene: id }; const s = scenes().find(x => x.id === id); drawPanels(); drawTracks(); if (go) seek(s.start); D.scenes.querySelector('.on')?.scrollIntoView({ block: 'nearest' }); }
+function split() {
+  const i = sceneAt(T), s = scenes()[i], at = Math.round(T * 30) / 30; if (at - s.start < .3 || sceneEnd(i) - at < .3) throw new Error('Move the playhead further into a scene to split it.');
+  const id = 'x' + uid(); edit(b => { b.scenes.splice(i + 1, 0, { id, start: +at.toFixed(5), visual: 'none', grade: s.grade || null }); sel = { scene: id }; });
+}
+function remove() { if (sel.photo) edit(b => { b.photos = b.photos.filter(p => p.id !== sel.photo); sel = { scene: sel.scene }; }); else if (sel.fx) edit(b => { b.fx = b.fx.filter(p => p.id !== sel.fx); sel = { scene: sel.scene }; }); }
+
+// ---------- timeline ----------
+// A frame from the footage for each cut, grabbed one at a time by a second hidden player and then remembered.
+let grabber = null;
+function still(t, block) {
+  const m = P.map.findLast(m => t >= m.at - .001), at = Math.round((m.start + t - m.at + .15) * 10) / 10;
+  if (!grabber || grabber.of !== P.proxy) { grabber = { of: P.proxy, v: el('video', { src: P.proxy, muted: true, preload: 'auto' }), done: new Map() }; const v = grabber.v; grabber.next = new Promise(res => { v.onloadeddata = v.onerror = res; }); }
+  const g = grabber; if (!g.done.has(at)) {
+    const c = el('canvas'); g.done.set(at, c);
+    g.next = g.next.then(() => new Promise(res => { const end = setTimeout(res, 3000); g.v.onseeked = () => { c.height = 80; c.width = Math.round(80 * g.v.videoWidth / g.v.videoHeight); c.getContext('2d').drawImage(g.v, 0, 0, c.width, 80); clearTimeout(end); res(); }; g.v.currentTime = at; }));
+  }
+  block.prepend(g.done.get(at));
+}
+const pps = () => { const fit = Math.max(1, D.lanes.clientWidth - 24) / P.total; return fit * Math.max(1, 160 / fit) ** zoom; };
+function drawTracks() {
+  if (!P || !D.lanes?.isConnected) return;
+  const k = pps(), w = P.total * k, b = P.board, at = (n, a, d, min = 3) => { n.style.left = a * k + 'px'; n.style.width = Math.max(min, d * k - 1) + 'px'; return n; };
+  const lane = (kids, cls = '', c = 'ink') => el('div', { className: 'lane ' + cls, style: `--c:var(--${c})` }, kids);
+  const step = [.5, 1, 2, 5, 10, 15, 30, 60, 120, 300].find(s => s * k > 62) || 600, ruler = el('div', { className: 'ruler' });
+  for (let t = 0; t < P.total; t += step) ruler.append(at(el('span', {}, step < 1 ? t.toFixed(1) + 's' : t >= 60 ? mmss(t) : t + 's'), t, step));
+  const cuts = scenes().map((s, i) => at(el('button', { className: 'blk cutb' + (s.id === sel.scene ? ' on' : ''), ariaLabel: `Scene ${i + 1}`, on: { click: () => pickScene(s.id) } }, el('b', {}, i + 1)), s.start, sceneEnd(i) - s.start));
+  scenes().forEach((s, i) => still(s.start, cuts[i]));
+  const pics = b.photos.map(p => { const n = at(el('button', { className: 'blk drag' + (p.id === sel.photo ? ' on' : '') }, p.file.split('/').pop().replace(/\.\w+$/, ''), el('span', { className: 'grip' })), p.at, p.dur); return grab(n, p, 'photo'); });
+  const over = scenes().flatMap((s, i) => (s.visual || 'none') === 'none' ? [] : [at(el('button', { className: 'blk', on: { click: () => pickScene(s.id) } }, s.text || LOOKS[s.visual]), s.start, sceneEnd(i) - s.start)]);
+  const gs = b.captions === false ? [] : RC.groups(P.cut), subs = gs.map((g, i) => at(el('button', { className: 'blk sub', tabIndex: -1, on: { click: () => seek(g[0].start) } }, g.map(x => x.text).join(' ')), g[0].start, (gs[i + 1]?.[0].start ?? P.total) - g[0].start));
+  const fx = b.fx.map(f => { const n = el('button', { className: 'blk fxb drag' + (f.id === sel.fx ? ' on' : '') }, f.kind); n.style.left = f.at * k + 'px'; return grab(n, f, 'fx'); });
+  const cw = Math.min(12000, Math.ceil(w)), wave = el('canvas', { width: cw, height: 28 }), g = wave.getContext('2d'); wave.style.width = w + 'px'; g.fillStyle = '#f3b541';
+  for (const m of P.map) { const n = Math.max(1, Math.round((m.end - m.start) * k * cw / w / 3)); for (let i = 0; i < n; i++) { const a = m.start + (m.end - m.start) * i / n, z = m.start + (m.end - m.start) * (i + 1) / n, h = Math.max(1, Math.max(0, ...P.peaks.slice(Math.floor(a * 25), Math.max(Math.floor(a * 25) + 1, Math.ceil(z * 25)))) * 24); g.fillRect((m.at + (m.end - m.start) * i / n) * k * cw / w, 14 - h / 2, 2, h); } }
+  D.inner.style.width = w + 24 + 'px';
+  D.inner.replaceChildren(ruler, lane(cuts, 'big'), lane(pics, '', 'photos'), lane(over, '', 'overlay'), lane(subs, '', 'script'), lane(fx, '', 'sound'), lane([wave]), lane(b.music ? [at(el('div', { className: 'blk' }, b.music.split('/').pop().replace(/\.\w+$/, '')), 0, P.total)] : [], '', 'scenes'), D.head);
+  D.head.style.left = T * k + 'px'; D.total.textContent = '/ ' + code(P.total);
+}
+// drag a picture or effect; edges of pictures stretch them; both snap to scenes and the playhead
+function grab(n, item, kind) {
+  n.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); choose(); } });
+  const choose = () => { sel = { scene: sel.scene, [kind]: item.id }; drawPanels(); drawTracks(); };
+  n.addEventListener('pointerdown', e => {
+    if (job) return; e.stopPropagation(); n.setPointerCapture(e.pointerId);
+    const x0 = e.clientX, k = pps(), stretch = e.target.className === 'grip', a0 = item.at, d0 = item.dur || 0, marks = [T, ...scenes().map(s => s.start), P.total]; let next = null;
+    const stick = t => marks.reduce((best, m) => Math.abs(m - t) < Math.abs(best - t) ? m : best, t + 7 / k), near = t => { const m = stick(t); return Math.abs(m - t) * k < 7 ? m : t; };
+    n.onpointermove = m => { const dx = (m.clientX - x0) / k; if (Math.abs(dx * k) < 3 && !next) return;
+      next = stretch ? { dur: clamp(near(a0 + d0 + dx) - a0, .3, P.total - a0) } : { at: clamp(near(a0 + dx), 0, P.total - Math.max(.1, Math.min(d0, P.total))) };
+      if (stretch) n.style.width = next.dur * k + 'px'; else n.style.left = next.at * k + 'px'; };
+    n.onpointerup = () => { n.onpointermove = n.onpointerup = null; if (!next) return choose(); for (const q in next) next[q] = +next[q].toFixed(3); edit(() => { Object.assign(item, next); sel = { scene: sel.scene, [kind]: item.id }; }); };
   });
-  const draw = () => {
-    rows.forEach((r, i) => r.classList.toggle('off', !segs[i].keep));
-    len.textContent = `${mmss(segs.filter(s => s.keep).reduce((t, s) => t + s.end - s.start, 0))} kept of ${mmss(P.edit.duration)}`;
-  };
-  const tick = () => {
-    if (player !== video) return;
-    if (!video.paused && !video.seeking) {
-      const t = video.currentTime, i = segs.findIndex(s => t >= s.start - .03 && t < s.end);
-      rows.forEach((r, j) => r.classList.toggle('now', i === j));
-      if (i < 0 || !segs[i].keep) { const n = segs.find(s => s.keep && s.start > t); if (n) video.currentTime = n.start; else video.pause(); }
-    }
-    requestAnimationFrame(tick);
-  };
-  view.replaceChildren(head(P.edit.title, 'Pauses are already gone. Untick any line you want to drop. Click a line to hear it.',
-    el('button', { className: 'go', on: { click: guard(async () => { await S.cut({ name: P.name, keep: segs.filter(s => s.keep).map(s => s.id) }); await open(P.name, 2); }) } }, 'Use this cut')),
-    el('div', { className: 'split' }, el('div', { className: 'stick' }, video, len), el('div', {}, ...rows)));
-  draw(); tick();
+  return n;
 }
+view.addEventListener('pointerdown', e => {
+  if (!P || job || !e.target.closest('.lanes') || e.target.closest('.blk:not(div)')) return;
+  if (e.offsetY > D.lanes.clientHeight && e.target === D.lanes) return;
+  const go = m => seek((m.clientX - D.inner.getBoundingClientRect().left) / pps()); go(e);
+  const up = () => { removeEventListener('pointermove', go); removeEventListener('pointerup', up); }; addEventListener('pointermove', go); addEventListener('pointerup', up);
+});
+addEventListener('keydown', guard(async e => {
+  if (!P || job || $('dialog').open) return; const typing = e.target.matches('textarea,input[type=text]'), mod = e.metaKey || e.ctrlKey;
+  if (mod && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); return e.shiftKey ? travel(redo, undo) : travel(undo, redo); }
+  if (typing || mod) return;
+  if (e.key === ' ' && !e.target.matches('button,input')) { e.preventDefault(); if (playing) pause(); else play(); }
+  else if (e.key === 's' || e.key === 'S') split();
+  else if (e.key === 'Delete' || e.key === 'Backspace') remove();
+  else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.target.matches('input')) { e.preventDefault(); pause(); seek(T + (e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 1 : 1 / 30)); }
+}));
 
-const LOOKS = { none: 'Just me', behind: 'Big words behind me', prompt: 'Typing bar', card: 'Title card', wall: 'Photo wall', ring: 'Spinning photos' };
-const GRADES = { '': 'Natural color', golden: 'Golden hour', moody: 'Moody' };
-const pickList = (label, map, value, change) => el('select', { ariaLabel: label, on: { change: e => change(e.target.value) } },
-  ...Object.entries(map).map(([v, t]) => el('option', { value: v, selected: v === (value || '') }, t)));
-const check = (text, value, change) => el('label', {}, el('input', { type: 'checkbox', checked: !!value, on: { change: e => change(e.target.checked) } }), text);
-
-function save() { clearTimeout(saving); const p = P; saving = setTimeout(() => { saving = null; S.saveBoard({ name: p.name, board: p.board }).catch(e => toast(e.message)); }, 400); }
-async function flush() { if (saving) { clearTimeout(saving); saving = null; await S.saveBoard({ name: P.name, board: P.board }); } }
-
-function styleStep() {
-  const b = P.board, sc = b.scenes, video = el('video', { src: P.cut, controls: true, preload: 'auto' });
-  player = video;
-  const needs = v => ['behind', 'prompt', 'card'].includes(v);
-  const card = (s, i) => {
-    const end = i + 1 < sc.length ? sc[i + 1].start : Infinity, node = el('div', { className: 'scene' });
-    const fill = () => {
-      const set = (k, v) => { if (v === '' || v === false || v == null) delete s[k]; else s[k] = v; save(); };
-      const look = pickList('What to show', { ...LOOKS }, s.visual || 'none', v => { s.visual = v; if (needs(v) && !s.text) s.text = P.words.filter(w => w.start >= s.start - .05 && w.start < end).slice(0, v === 'behind' ? 2 : 6).map(w => w.text).join(' ').replace(/[.,!?]+$/, '') || 'Title'; save(); fill(); });
-      const grade = pickList('Color', GRADES, s.grade, v => { s.grade = v || null; if (!v) delete s.reveal; save(); fill(); });
-      const text = (k, ph) => el('input', { type: 'text', value: s[k] || '', placeholder: ph, ariaLabel: ph, maxLength: 140, on: { input: e => set(k, e.target.value) } });
-      node.replaceChildren(el('button', { className: 'say', title: 'Play this part', on: { click: () => { video.currentTime = s.start; video.play(); } } },
-        `${mmss(s.start)}  ${P.words.filter(w => (w.start + w.end) / 2 >= s.start && (w.start + w.end) / 2 < end).map(w => w.text).join(' ') || '(no words)'}`),
-        el('div', { className: 'row' }, look, grade, s.grade && check('Wipe the color in', s.reveal, v => set('reveal', v)), check('Throw off screen at the end', s.exit, v => set('exit', v ? 'throw' : ''))),
-        needs(s.visual) ? text('text', s.visual === 'behind' ? '1 to 3 big words' : 'Text to show') : '', s.visual === 'card' ? text('subtext', 'Smaller text (optional)') : '');
-    };
-    fill(); return node;
-  };
-  const cards = sc.map(card);
-  video.ontimeupdate = () => { let n = -1; sc.forEach((s, i) => { if (video.currentTime >= s.start - .02) n = i; }); cards.forEach((c, i) => c.classList.toggle('now', i === n)); };
-  view.replaceChildren(head('Pick a look', 'Leave most parts as "Just me" and dress up the moments that matter.',
-    el('button', { on: { click: guard(async () => { await flush(); await S.suggest(P.name); await open(P.name, 2); toast('Claude picked some looks. Change anything you like.'); }) } }, 'Let Claude choose'),
-    el('button', { className: 'go', on: { click: guard(make) } }, 'Make my video')),
-    el('div', { className: 'split' }, el('div', { className: 'stick' }, video,
-      el('div', { className: 'set' }, check('Captions on the video', b.captions !== false, v => { b.captions = v; save(); }),
-        el('label', {}, el('input', { type: 'color', value: b.accent || '#ffd84d', on: { input: e => { b.accent = e.target.value; save(); } } }), 'Highlight color'))),
-      el('div', {}, ...cards)));
+// ---------- Claude ----------
+let claude = null;
+const wait = ms => new Promise(r => setTimeout(r, ms));
+async function suggest() {
+  pause(); await flush(); const before = clone(P.board), start = snap(), { name } = P; await S.suggest(name); if (P?.name !== name) return;
+  const after = (await S.open(name)).board; undo.push(start); redo = [];
+  // The edit is already saved. Show it landing piece by piece so it is clear what changed.
+  const jobs = [];
+  after.scenes.forEach((s, i) => { const o = before.scenes[i]; if (!o || o.id !== s.id) return;
+    if (JSON.stringify([o.visual, o.text, o.subtext]) !== JSON.stringify([s.visual, s.text, s.subtext])) jobs.push(['Overlay', 'overlay', b => Object.assign(b.scenes[i], { visual: s.visual, text: s.text, subtext: s.subtext }), s.id, () => D.scenes.querySelector('.on')]);
+    if ((o.grade || '') !== (s.grade || '')) jobs.push(['Color', 'color', b => Object.assign(b.scenes[i], { grade: s.grade, reveal: s.reveal }), s.id, () => D.color.querySelector('.on')]); });
+  after.fx.forEach(f => { if (!before.fx.some(x => x.id === f.id)) jobs.push(['Sound', 'sound', b => b.fx.push(f), null, () => [...D.inner.querySelectorAll('.fxb')].at(-1)]); });
+  claude = el('div', { className: 'status' }, el('i'), 'Claude is editing'); drawBar(); view.firstChild.inert = true; const cur = {};
+  try { for (const [label, color, apply, id, target] of jobs.slice(0, 24)) {
+    apply(P.board); built = null; if (id) { sel = { scene: id }; seek(Math.min(scenes().find(x => x.id === id).start + .8, P.total)); } drawPanels(); drawTracks(); frame(); if (id) D.scenes.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+    const r = target()?.getBoundingClientRect(); if (r) { if (!cur[label]) { const c = cur[label] = el('div', { className: 'cur', style: `--c:var(--${color});transform:translate(${innerWidth / 2}px,${innerHeight / 2}px)` }, svg('M3 2l7 19 3-8 8-3z', 18), el('span', {}, label)); c.firstChild.style.color = `var(--${color})`; document.body.append(c); c.getBoundingClientRect(); } cur[label].style.transform = `translate(${r.left + Math.min(r.width * .6, 130)}px,${r.top + r.height * .5}px)`; }
+    await wait(420);
+  } } finally {
+    Object.values(cur).forEach(c => { c.style.opacity = 0; setTimeout(() => c.remove(), 450); }); claude = null; view.firstChild.inert = false;
+    await load(name); built = null; drawAll();
+  }
+  toast(jobs.length ? `Claude made ${jobs.length} change${jobs.length > 1 ? 's' : ''}. Undo takes them all back.` : 'Claude left it as it is.');
 }
 async function make() {
-  const bad = P.board.scenes.find(s => ['behind', 'prompt', 'card'].includes(s.visual) && !(s.text || '').trim());
-  if (bad) throw new Error(`The part at ${mmss(bad.start)} needs some text to show.`);
-  clearTimeout(saving); saving = null;
-  await S.saveBoard({ name: P.name, board: P.board });
-  await S.render(P.name); await open(P.name, 3);
+  const i = scenes().findIndex(s => NEEDS.includes(s.visual) && !(s.text || '').trim()); if (i >= 0) { pickScene(scenes()[i].id); throw new Error(`Scene ${i + 1} needs some text.`); }
+  pause(); await flush(); const { name } = P; await S.render(name); if (P?.name !== name) return; P.final = (await S.open(name)).final; drawBar(); finished();
 }
-function finishStep() {
-  if (!P.final) return view.replaceChildren(head('Not made yet', 'Choose your looks, then make the video.', el('button', { className: 'go', on: { click: guard(make) } }, 'Make my video')));
-  player = el('video', { src: P.final, controls: true });
-  view.replaceChildren(head('Your video', 'The folder also has a captions file (.srt) to upload with it in YouTube Studio.',
-    el('button', { on: { click: guard(async () => { await open(P.name, 2); }) } }, 'Change something'),
-    el('button', { className: 'go', on: { click: guard(() => S.reveal(P.name)) } }, 'Show in folder')), player);
+function finished() {
+  pause(); const v = el('video', { src: P.final, controls: true }), d = dialog('wide', el('h1', {}, P.edit.title), v, el('p', {}, 'Saved in Finished, with a subtitles file you can upload next to it in YouTube Studio.'), el('div', { className: 'row' }, btn('Show in folder', () => S.reveal(P.name), 'go'), btn('Keep editing', () => d.close())));
+  d.onclose = () => { v.pause(); v.removeAttribute('src'); };
 }
 guard(home)();

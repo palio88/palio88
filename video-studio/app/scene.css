@@ -1,0 +1,21 @@
+@font-face{font-family:Studio;src:url(fonts/Inter_500Medium.ttf);font-weight:500}
+@font-face{font-family:Studio;src:url(fonts/Inter_600SemiBold.ttf);font-weight:600}
+@font-face{font-family:Studio;src:url(fonts/Inter_800ExtraBold.ttf);font-weight:800}
+.rc-full{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.rc-canvas{position:relative;overflow:hidden;background:#0b0c0f;font-family:Studio,sans-serif;font-weight:500;color:#fff}
+.rc-canvas *{box-sizing:border-box}
+.rc-behind{position:absolute;left:0;right:0;text-align:center;font-weight:800;line-height:.92;letter-spacing:-.04em;text-transform:uppercase}
+.rc-bar{position:absolute;left:7%;top:12%;background:#f7f5f0;color:#1b1c1f;border-radius:36px;padding:40px 44px;font-size:44px;line-height:1.3;box-shadow:0 24px 70px #0008}
+.rc-card{position:absolute;left:7%;top:12%;background:#15181e;border-radius:28px;padding:44px;box-shadow:0 24px 70px #0008}
+.rc-t{font-weight:800;font-size:58px;line-height:1.1;overflow-wrap:anywhere}.rc-s{font-size:36px;line-height:1.35;color:#c3c9d3;margin-top:16px}
+.rc-wall{position:absolute;inset:0;display:grid;grid-template:repeat(3,1fr)/repeat(3,1fr);gap:12px;background:#0b0c0f}
+.rc-wall img{width:100%;height:100%;object-fit:cover;min-height:0;min-width:0}
+.rc-stage{position:absolute;inset:0;background:#0b0c0fcc;perspective:1800px}
+.rc-ring{position:absolute;left:50%;top:42%;width:0;height:0;transform-style:preserve-3d}
+.rc-ring img{position:absolute;width:300px;height:480px;left:-150px;top:-240px;object-fit:cover;border-radius:18px;backface-visibility:hidden;max-width:none}
+.rc-photo{position:absolute;overflow:hidden}.rc-photo img{width:100%;height:100%;object-fit:cover;display:block}
+.rc-full.rc-photo{inset:0}
+.rc-card.rc-photo{padding:0;left:19%;right:19%;top:10%;bottom:30%;background:none;border-radius:32px}
+.rc-side{left:52%;right:4%;top:9%;bottom:20%;border-radius:28px;box-shadow:0 24px 70px #0008}
+.rc-tall .rc-side{left:8%;right:8%;top:6%;bottom:58%}
+.rc-cap{position:absolute;left:8%;right:8%;text-align:center;font-weight:800;line-height:1.12;letter-spacing:-.02em;text-shadow:0 4px 22px #000c,0 0 5px #000}

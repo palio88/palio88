@@ -28,6 +28,7 @@ def main():
     ENGINE.mkdir(parents=True, exist_ok=True)
     for f in ("studio.py", "transcribe.py", "package.json", "package-lock.json", "requirements.txt"):
         shutil.copy(SRC / f, ENGINE / f)
+    shutil.copytree(SRC / "app", ENGINE / "app", dirs_exist_ok=True)
 
     step(2, "Installing the speech tools")
     run(uv, "venv", "--allow-existing", "--python", "3.12", VENV)
