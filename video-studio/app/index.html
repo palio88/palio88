@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Rough Cut</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' file:; media-src file:">
+<link rel="stylesheet" href="style.css"></head>
+<body>
+<header><button id="brand" class="brand"><img src="icon.png" alt="">Rough Cut</button><nav id="steps" hidden></nav></header>
+<main id="view"></main>
+<div id="busy" hidden role="status"><div class="panel"><h2 id="busyWhat"></h2><progress id="busyBar" max="1" value="0"></progress>
+<p id="busyNote">You can leave this running and do something else.</p><button id="busyStop">Stop</button></div></div>
+<div id="toast" role="alert" hidden></div>
+<script src="ui.js"></script>
+</body></html>

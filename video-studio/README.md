@@ -4,7 +4,33 @@ Give Claude Code a talking-head recording and get back an edited short: silence 
 captions, text behind your head, motion graphics and colour grades. Speech recognition, person cutout and
 rendering all run on the machine Claude Code runs on, with no paid API.
 
-## Use it
+## Rough Cut, the desktop app
+
+Three steps: tick the lines to keep, pick a look, make the video. Nothing to type but titles.
+
+**Install** (once per computer, about 3 GB, no admin rights):
+
+- **Mac:** open Terminal, type `bash ` with a space after it, drag `Install on Mac.command` into the window, press
+  Return. Double-clicking also works if macOS allows it. The app lands in the Applications folder of your home folder.
+- **Windows:** double-click `Install on Windows.bat`. If Windows warns you, choose More info, then Run anyway.
+  You get a desktop shortcut.
+
+**Share it:** install it on each computer, connect both to the same drive, and choose the same folder on first launch.
+Everyone who can open that folder sees the same videos; nobody else can. The drive holds:
+
+    Projects/   recordings, cuts and work in progress
+    Finished/   finished videos, each with a .srt captions file for YouTube Studio
+
+Editing runs on the computer you are using, so the drive must be mounted as a normal folder (in Finder or File
+Explorer). One computer at a time can work on a given video.
+
+"Let Claude choose" uses the Claude Code installed and signed in on that computer, and sends it the transcript, never
+the video. Each person should use their own account. Everything else works without Claude.
+
+To update, run the installer again. To remove it, delete the app and the `Rough Cut Engine` folder in
+`~/Library/Application Support` (Mac) or `%LOCALAPPDATA%\Rough Cut` (Windows). Your videos are not touched.
+
+## Use it from Claude Code
 
 Start Claude Code in this repository and say:
 
@@ -13,7 +39,7 @@ Start Claude Code in this repository and say:
 Claude cuts it, shows you a storyboard, waits for your OK, then renders `projects/<name>/final.mp4`.
 Open `projects/<name>/review.html` to play the rough cut and bring lines back.
 
-## Set up
+## Set up without the app
 
 Needs FFmpeg, Node 22.19+ and Python 3.10+ (on a Mac: `brew install ffmpeg node python`).
 

@@ -6,6 +6,8 @@ description: Edit a talking-head recording into a finished short video - cut sil
 # Edit a video
 
 Work in `video-studio/`. Run `python3 studio.py doctor` first; if anything is missing, `npm run setup`.
+To work on videos from the Rough Cut app, set `STUDIO_LIBRARY` to its shared folder; projects are then in
+`$STUDIO_LIBRARY/Projects`. `suggest <name>` is the app's "Let Claude choose"; you can style scenes yourself instead.
 Never commit footage, `projects/` or renders: the repository may be public.
 
 1. **Import.** `python3 studio.py new <name> <footage>` (`--format portrait|landscape|square`).

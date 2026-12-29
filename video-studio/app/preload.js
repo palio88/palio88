@@ -1,0 +1,11 @@
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+const call = name => async arg => {
+  const r = await ipcRenderer.invoke(name, arg);
+  if (r.error) throw new Error(r.error);
+  return r.ok;
+};
+contextBridge.exposeInMainWorld('studio', {
+  ...Object.fromEntries(['home', 'open', 'pickFootage', 'pickLibrary', 'create', 'cut', 'saveBoard', 'render', 'suggest', 'stop', 'reveal'].map(n => [n, call(n)])),
+  pathOf: file => webUtils.getPathForFile(file),
+  onProgress: fn => { ipcRenderer.on('progress', (_e, p) => fn(p)); },
+});
