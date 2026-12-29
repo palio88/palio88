@@ -5,7 +5,7 @@ const call = name => async arg => {
   return r.ok;
 };
 contextBridge.exposeInMainWorld('studio', {
-  ...Object.fromEntries(['home', 'open', 'pickFootage', 'pickLibrary', 'pickFiles', 'addFiles', 'create', 'save', 'render', 'suggest', 'stop', 'reveal'].map(n => [n, call(n)])),
+  ...Object.fromEntries(['home', 'open', 'pickFootage', 'pickLibrary', 'pickFiles', 'addFiles', 'create', 'save', 'render', 'suggest', 'clean', 'publish', 'copy', 'still', 'saveThumb', 'stop', 'reveal'].map(n => [n, call(n)])),
   pathOf: file => webUtils.getPathForFile(file),
   onProgress: fn => { ipcRenderer.on('progress', (_e, p) => fn(p)); },
 });

@@ -54,9 +54,9 @@ addEventListener('drop', guard(async e => {
   e.preventDefault(); drags = 0; document.body.classList.remove('dropping');
   const files = [...e.dataTransfer.files].map(f => S.pathOf(f)); if (!files.length || job) return;
   if (!P) return setup(files[0]);
-  const music = files.filter(f => /\.(mp3|m4a|wav|aac|flac|ogg)$/i.test(f)), pics = files.filter(f => /\.(jpe?g|png|webp|heic|gif|tiff?)$/i.test(f));
+  const music = files.filter(f => /\.(mp3|m4a|wav|aac|flac|ogg)$/i.test(f)), pics = files.filter(f => /\.(jpe?g|png|webp|heic|gif|tiff?|mp4|mov|m4v|webm|mkv|avi|mts)$/i.test(f));
   if (music.length) await addMusic(music.slice(0, 1)); if (pics.length) await addPhotos(pics);
-  if (!music.length && !pics.length) toast('Drop pictures or music here. For a new recording, go back to Videos first.');
+  if (!music.length && !pics.length) toast('Drop pictures, clips or music here.');
 }));
 
 // ---------- project state ----------
@@ -64,6 +64,8 @@ const LOOKS = { none: 'Just you', behind: 'Behind you', prompt: 'Typing', card: 
 const NEEDS = ['behind', 'prompt', 'card'];
 const GRADES = { '': ['Natural', ''], golden: ['Golden', 'sepia(.28) saturate(1.3) contrast(1.05)'], moody: ['Moody', 'saturate(.72) brightness(.86) contrast(1.06)'], cool: ['Cool', 'hue-rotate(-8deg) saturate(.95) brightness(1.01) contrast(1.04)'], vivid: ['Vivid', 'saturate(1.35) contrast(1.1)'], mono: ['Mono', 'grayscale(1) contrast(1.12)'] };
 const SIZES = { landscape: [1920, 1080], portrait: [1080, 1920], square: [1080, 1080] };
+const CLIP = /\.mp4$/i, isClip = f => CLIP.test(f), stills = b => b.pool.filter(f => !isClip(f));
+const ZOOMS = { '': 'Still', punch: 'Punch in', push: 'Slow push' }, ENTERS = { '': 'Straight cut', flash: 'Flash', dip: 'Fade from black', zoom: 'Zoom' };
 const FX = ['whoosh', 'pop', 'boom', 'beat', 'ding', 'click'];
 let sel = {}, undo = [], redo = [], timer = null, chain = Promise.resolve(), zoom = 0;
 const D = {};          // editor elements
@@ -131,11 +133,15 @@ function frame(follow) {
   if (built !== i) {
     built = i; D.graded.style.display = s.grade ? '' : 'none'; D.graded.style.backdropFilter = GRADES[s.grade || ''][1]; D.graded.style.clipPath = '';
     drawScene = RC.build({ frame: D.frame, under: D.under, over: D.over, caps: D.caps, graded: s.grade ? D.graded : null }, {
-      ...s, W, H, dur: end - s.start, accent: b.accent, motion: b.motion, images: (s.images || b.pool).map(f => P.base + f), captions: b.captions !== false && s.captions !== false, cap: capStyle(),
+      ...s, W, H, dur: end - s.start, accent: b.accent, motion: b.motion, images: (s.images || stills(b)).map(f => P.base + f), playing: () => playing, captions: b.captions !== false && s.captions !== false, cap: capStyle(),
       words: wordsIn(s.start, end).map(w => ({ text: w.text, at: Math.max(0, w.start - s.start) })),
-      photos: b.photos.filter(p => p.at < end && p.at + p.dur > s.start).map(p => ({ src: P.base + p.file, style: p.style || 'full', at: p.at - s.start, dur: p.dur })) });
+      photos: b.photos.filter(p => p.at < end && p.at + p.dur > s.start).map(p => ({ src: P.base + p.file, clip: isClip(p.file), style: p.style || 'full', at: p.at - s.start, dur: p.dur })) });
     D.note.textContent = s.visual === 'behind' ? 'The words go behind you in the finished video' : `${W} × ${H}, 30 fps`;
   }
+  // the same sum as camera() in studio.py
+  const f = (T - s.start) * 30, [fx, fy] = P.edit.focus || [.5, .4]; let z = s.zoom === 'punch' ? 1.18 : s.zoom === 'push' ? 1 + .12 * clamp(f / ((end - s.start) * 30), 0, 1) : 1;
+  if (s.enter === 'zoom') z *= 1 + .25 * (1 - clamp(f / 12, 0, 1)) ** 3;
+  D.video.style.transformOrigin = `${fx * 100}% ${fy * 100}%`; D.video.style.transform = z === 1 ? '' : `scale(${z.toFixed(5)})`;
   drawScene(T - s.start); D.code.textContent = code(T);
   const x = T * pps(); D.head.style.left = x + 'px';
   if (follow && (x > D.lanes.scrollLeft + D.lanes.clientWidth - 40 || x < D.lanes.scrollLeft)) D.lanes.scrollLeft = x - 60;
@@ -148,14 +154,14 @@ async function open(name) { await load(name); sel = { scene: scenes()[0].id }; u
 function panel(name, color, extra, cls = '') { const body = el('div', { className: cls }), n = el('section', { className: 'panel' + (cls.includes('scroll') ? ' grow' : ''), style: `--c:var(--${color})` }, el('header', {}, el('h2', {}, name), extra), body); return [n, body]; }
 function layout() {
   const [W, H] = SIZES[P.edit.format], full = 'rc-full';
-  D.video = el('video', { className: full, src: P.proxy, preload: 'auto', playsInline: true });
+  D.video = el('video', { className: full, src: voice(), preload: 'auto', playsInline: true });
   D.graded = el('div', { className: full }); D.under = el('div', { className: full }); D.over = el('div', { className: full }); D.caps = el('div', { className: full });
   D.frame = el('div', { className: full }, D.video, D.graded, D.under, D.over);
   D.canvas = el('div', { className: 'rc-canvas' + (W > H ? '' : ' rc-tall'), style: `width:${W}px;height:${H}px` }, D.frame, D.caps);
   D.holder = el('div', { className: 'holder' }, D.canvas); D.fit = el('div', { className: 'fit' }, D.holder); D.note = el('span');
   const add = guard(async () => { const f = await S.pickFiles('photos'); if (f.length) await addPhotos(f); });
   let photos, script, motion, sound, color, sc;
-  [photos, D.photos] = panel('Pictures', 'photos', btn('Add', add, 'bare', { ariaLabel: 'Add pictures' }), 'scroll');
+  [photos, D.photos] = panel('Pictures', 'photos', btn('Add', add, 'bare', { ariaLabel: 'Add pictures or clips' }), 'scroll');
   D.kept = el('span', { className: 'num' }); [script, D.script] = panel('Script', 'script', D.kept, 'scroll'); D.capbar = el('div', { className: 'capbar' }); script.append(D.capbar);
   [motion, D.motion] = panel('Motion', 'motion'); [sound, D.sound] = panel('Sound', 'sound');
   [color, D.color] = panel('Color', 'color'); [sc, D.scenes] = panel('Scenes', 'scenes', btn('Split here', split, 'bare', { title: 'Split at the playhead (S)' }));
@@ -171,25 +177,31 @@ function layout() {
       el('div', { className: 'tracks' }, el('div', { className: 'names' }, names.map(([n, c, big]) => el('div', { className: big ? 'big' : '', style: `--c:var(--${c})` }, n))), D.lanes))));
   new ResizeObserver(() => { if (!P || !D.fit.isConnected) return; const k = Math.min(D.fit.clientWidth / W, D.fit.clientHeight / H); D.holder.style.width = W * k + 'px'; D.holder.style.height = H * k + 'px'; D.canvas.style.transform = `scale(${k})`; drawTracks(); frame(); }).observe(D.fit);
 }
+const voice = () => P.board.clean && P.clean ? P.clean : P.proxy;
+function swapVoice() { const v = voice(); if (D.video.src !== v) { pause(); D.video.src = v; D.video.addEventListener('loadedmetadata', () => seek(T), { once: true }); D.video.load(); } }
+async function setClean(on) {
+  if (on && !P.clean) { const { name } = P; await flush(); await S.clean(name); if (P?.name !== name) return; P.clean = (await S.open(name)).clean; }
+  edit(b => { if (on) b.clean = true; else delete b.clean; }, '', drawSound);
+}
 function drawAll() { drawPanels(); drawScript(); drawTracks(); drawBar(); frame.id = null; frame(); }
 function drawPanels() { drawCaps(); drawPhotos(); drawMotion(); drawSound(); drawColor(); drawScenes(); }
 function drawBar() {
   const bar = $('bar'), logo = el('button', { className: 'home', ariaLabel: 'All videos', title: 'All videos', id: 'brand', disabled: !!job, on: { click: guard(home) } }, el('img', { src: 'icon.png', alt: '' }));
   const status = job && el('div', { className: 'status', role: 'status' }, el('i'), el('span', {}, job.what), el('progress', job.total > 1 ? { max: job.total, value: job.done } : {}), btn('Stop', () => S.stop(), '', { id: 'stop' }));
   if (!P) return bar.replaceChildren(logo, el('b', {}, 'Rough Cut'), el('div', { className: 'gap' }), status || '');
-  bar.replaceChildren(logo, el('b', {}, P.edit.title), el('div', { className: 'gap' }), ...(status ? [status] : [claude || '', P.final ? btn('Watch last version', () => finished(), 'bare') : '', btn('Let Claude edit', suggest, '', { disabled: !!claude }), btn('Make video', make, 'go', { disabled: !!claude })]));
+  bar.replaceChildren(logo, el('b', {}, P.edit.title), el('div', { className: 'gap' }), ...(status ? [status] : [claude || '', P.final ? btn('Watch last version', () => finished(), 'bare') : '', btn('Thumbnail', thumbnail, 'bare'), btn('YouTube text', youtube, 'bare'), btn('Let Claude edit', suggest, '', { disabled: !!claude }), btn('Make video', make, 'go', { disabled: !!claude })]));
   if ($('undo')) { $('undo').disabled = !undo.length; $('redo').disabled = !redo.length; }
 }
 
 function drawPhotos() {
   const b = P.board, cur = b.photos.find(p => p.id === sel.photo);
   D.photos.replaceChildren(...(cur ? [chips({ full: 'Full screen', card: 'Card', side: P.edit.format === 'landscape' ? 'Beside you' : 'Above you' }, cur.style || 'full', v => edit(() => { cur.style = v; }, '')), el('div', { className: 'chips' }, btn('Remove from video', () => remove()))] : []),
-    b.pool.length ? el('p', { className: 'hint' }, 'Click one to place it at the playhead.') : el('p', { className: 'hint' }, 'Drop pictures anywhere in this window to cover your cuts.'),
-    el('div', { className: 'pool' }, b.pool.map(f => el('button', { className: cur?.file === f ? 'on' : '', ariaLabel: 'Place ' + f.split('/').pop(), on: { click: () => placePhoto(f) } }, el('img', { src: P.base + f, alt: '' })))));
+    b.pool.length ? el('p', { className: 'hint' }, 'Click one to place it at the playhead.') : el('p', { className: 'hint' }, 'Drop pictures or clips anywhere in this window to cover your cuts.'),
+    el('div', { className: 'pool' }, b.pool.map(f => el('button', { className: cur?.file === f ? 'on' : '', ariaLabel: 'Place ' + f.split('/').pop(), on: { click: () => placePhoto(f) } }, isClip(f) ? el('video', { src: P.base + f + '#t=0.1', muted: true, preload: 'metadata' }) : el('img', { src: P.base + f, alt: '' })))));
 }
 async function addPhotos(files) { await flush(); const got = await queue(() => S.addFiles({ name: P.name, files })); edit(b => b.pool.push(...got)); }
 async function addMusic(files) { await flush(); const [f] = await queue(() => S.addFiles({ name: P.name, files, music: true })); edit(b => { b.music = f; }); }
-function placePhoto(file) { const id = uid(), at = Math.min(T, Math.max(0, P.total - .5)); edit(b => { b.photos.push({ id, file, at: +at.toFixed(3), dur: +Math.min(3, P.total - at).toFixed(3), style: 'full' }); sel = { ...sel, photo: id, fx: null }; }); }
+function placePhoto(file) { const long = isClip(file) && [...D.photos.querySelectorAll('video')].find(v => v.src.includes(encodeURI(file)))?.duration || 3, id = uid(), at = Math.min(T, Math.max(0, P.total - .5)); edit(b => { b.photos.push({ id, file, at: +at.toFixed(3), dur: +Math.min(long, P.total - at).toFixed(3), style: 'full' }); sel = { ...sel, photo: id, fx: null }; }); }
 
 function drawCaps() {
   const b = P.board, on = b.captions !== false;
@@ -233,10 +245,11 @@ function drawMotion() {
     slider('Rise', m.rise, 0, 240, 5, v => v + ' px', set('rise')), slider('Blur', m.blur, 0, 30, 1, v => v + ' px', set('blur')), slider('Speed', m.speed, .1, 1.5, .05, v => v.toFixed(2) + ' s', set('speed')));
 }
 function drawSound() {
+  swapVoice();
   const b = P.board, cur = b.fx.find(x => x.id === sel.fx), lv = (n, k) => slider(n, b.levels[k], 0, 100, 1, v => v + '%', v => { edit(x => { x.levels[k] = v; }, 'lv' + k, nothing); if (k === 'voice') D.video.volume = v / 100; if (k === 'music') music.volume = v / 100; });
   const want = b.music ? P.base + b.music : ''; if (music.dataset.src !== want) { music.dataset.src = want; if (want) music.src = want; else { music.pause(); music.removeAttribute('src'); } }
   D.sound.replaceChildren(el('div', { className: 'chips' }, FX.map(k => btn(k[0].toUpperCase() + k.slice(1), () => { ding(k); if (cur) edit(() => { cur.kind = k; }); else { const id = uid(); edit(x => { x.fx.push({ id, kind: k, at: +T.toFixed(3) }); sel = { ...sel, fx: id, photo: null }; }); } }, cur?.kind === k ? 'on' : '', { title: cur ? 'Change the selected effect' : 'Add at the playhead' })), cur && btn('Remove', () => remove(), 'bare')),
-    lv('Voice', 'voice'), lv('Music', 'music'), lv('Effects', 'fx'),
+    lv('Voice', 'voice'), lv('Music', 'music'), lv('Effects', 'fx'), check('Reduce background noise', b.clean, guard(async v => { try { await setClean(v); } finally { drawSound(); } })),
     el('div', { className: 'row', style: 'margin-top:10px' }, b.music ? [el('span', { className: 'num', style: 'overflow:hidden;text-overflow:ellipsis' }, b.music.split('/').pop().replace(/\.\w+$/, '')), btn('Remove music', () => edit(x => { delete x.music; }), 'bare')] : btn('Add music', async () => { const f = await S.pickFiles('music'); if (f.length) await addMusic(f); })));
 }
 let whole = false;
@@ -247,6 +260,7 @@ function drawColor() {
 }
 const check = (text, on, set) => el('label', { className: 'tick' }, el('input', { type: 'checkbox', checked: !!on, on: { change: e => set(e.target.checked) } }), text);
 
+const pickOne = (label, map, value, set) => el('label', { className: 'pick' }, label, el('select', { on: { change: e => set(e.target.value) } }, Object.entries(map).map(([k, t]) => el('option', { value: k, selected: k === (value || '') }, t))));
 function drawScenes() {
   const keep = D.scenes.closest('.col').scrollTop;
   D.scenes.replaceChildren(...scenes().map((s, i) => {
@@ -254,14 +268,15 @@ function drawScenes() {
     const n = el('div', { className: 'sc' + (on ? ' on' : '') }, el('button', { type: 'button', ariaExpanded: String(on), on: { click: () => pickScene(s.id) } }, el('span', { className: 'num' }, i + 1), el('span', {}, on ? line : line.slice(0, 60), v !== 'none' && el('small', {}, LOOKS[v]))));
     n.dataset.id = s.id; if (!on) return n;
     const type = (k, label) => el('input', { type: 'text', value: s[k] || '', placeholder: label, ariaLabel: label, maxLength: 140, on: { input: e => edit(() => { if (e.target.value) s[k] = e.target.value; else delete s[k]; }, 'text' + k + s.id, nothing) } });
-    n.append(el('div', { className: 'more' }, chips(LOOKS, v, k => { if ((k === 'wall' || k === 'ring') && !P.board.pool.length) return toast('Add some pictures first.'); edit(() => { s.visual = k; if (NEEDS.includes(k) && !s.text) s.text = line.split(' ').slice(0, k === 'behind' ? 2 : 5).join(' ').replace(/[.,!?]+$/, ''); }); seek(Math.min(s.start + 1, (s.start + sceneEnd(i)) / 2)); }),
+    n.append(el('div', { className: 'more' }, chips(LOOKS, v, k => { if ((k === 'wall' || k === 'ring') && !stills(P.board).length) return toast('Add some pictures first.'); edit(() => { s.visual = k; if (NEEDS.includes(k) && !s.text) s.text = line.split(' ').slice(0, k === 'behind' ? 2 : 5).join(' ').replace(/[.,!?]+$/, ''); }); seek(Math.min(s.start + 1, (s.start + sceneEnd(i)) / 2)); }),
       NEEDS.includes(v) && type('text', v === 'behind' ? 'One to three big words' : 'Text'), v === 'card' && type('subtext', 'Smaller text, optional'),
       v === 'behind' && slider('Height', s.y ?? 9, 0, 70, 1, x => x + '%', x => edit(() => { s.y = x; }, 'y' + s.id, nothing)),
+      pickOne('Camera', ZOOMS, s.zoom, x => edit(() => { if (x) s.zoom = x; else delete s.zoom; })), pickOne('Starts with', ENTERS, s.enter, x => { edit(() => { if (x) s.enter = x; else delete s.enter; }); seek(s.start + (x ? .1 : 0)); }),
       check('Throw off screen at the end', s.exit, x => edit(() => { if (x) s.exit = 'throw'; else delete s.exit; })), i > 0 && el('div', { style: 'margin-top:8px' }, btn('Join with previous', () => { const prev = scenes()[i - 1].id; edit(b => { b.scenes.splice(i, 1); sel = { scene: prev }; }); }, 'bare'))));
     return n;
   })); D.scenes.closest('.col').scrollTop = keep;
 }
-function pickScene(id, go = true) { sel = { scene: id }; const s = scenes().find(x => x.id === id); drawPanels(); drawTracks(); if (go) seek(s.start); D.scenes.querySelector('.on')?.scrollIntoView({ block: 'nearest' }); }
+function pickScene(id, go = true) { sel = { scene: id }; const s = scenes().find(x => x.id === id); drawPanels(); drawTracks(); if (go) seek(s.start + (s.enter ? .35 : 0)); D.scenes.querySelector('.on')?.scrollIntoView({ block: 'nearest' }); }
 function split() {
   const i = sceneAt(T), s = scenes()[i], at = Math.round(T * 30) / 30; if (at - s.start < .3 || sceneEnd(i) - at < .3) throw new Error('Move the playhead further into a scene to split it.');
   const id = 'x' + uid(); edit(b => { b.scenes.splice(i + 1, 0, { id, start: +at.toFixed(5), visual: 'none', grade: s.grade || null }); sel = { scene: id }; });
@@ -323,7 +338,7 @@ view.addEventListener('pointerdown', e => {
 addEventListener('keydown', guard(async e => {
   if (!P || job || $('dialog').open) return; const typing = e.target.matches('textarea,input[type=text]'), mod = e.metaKey || e.ctrlKey;
   if (mod && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); return e.shiftKey ? travel(redo, undo) : travel(undo, redo); }
-  if (typing || mod) return;
+  if (typing || mod || e.target.matches('select')) return;
   if (e.key === ' ' && !e.target.matches('button,input')) { e.preventDefault(); if (playing) pause(); else play(); }
   else if (e.key === 's' || e.key === 'S') split();
   else if (e.key === 'Delete' || e.key === 'Backspace') remove();
@@ -340,6 +355,7 @@ async function suggest() {
   const jobs = [];
   after.scenes.forEach((s, i) => { const o = before.scenes[i]; if (!o || o.id !== s.id) return;
     if (JSON.stringify([o.visual, o.text, o.subtext]) !== JSON.stringify([s.visual, s.text, s.subtext])) jobs.push(['Overlay', 'overlay', b => Object.assign(b.scenes[i], { visual: s.visual, text: s.text, subtext: s.subtext }), s.id, () => D.scenes.querySelector('.on')]);
+    if ((o.zoom || '') !== (s.zoom || '')) jobs.push(['Camera', 'scenes', b => { b.scenes[i].zoom = s.zoom; }, s.id, () => D.scenes.querySelector('.on .pick')]);
     if ((o.grade || '') !== (s.grade || '')) jobs.push(['Color', 'color', b => Object.assign(b.scenes[i], { grade: s.grade, reveal: s.reveal }), s.id, () => D.color.querySelector('.on')]); });
   after.fx.forEach(f => { if (!before.fx.some(x => x.id === f.id)) jobs.push(['Sound', 'sound', b => b.fx.push(f), null, () => [...D.inner.querySelectorAll('.fxb')].at(-1)]); });
   claude = el('div', { className: 'status' }, el('i'), 'Claude is editing'); drawBar(); view.firstChild.inert = true; const cur = {};
@@ -360,5 +376,50 @@ async function make() {
 function finished() {
   pause(); const v = el('video', { src: P.final, controls: true }), d = dialog('wide', el('h1', {}, P.edit.title), v, el('p', {}, 'Saved in Finished, with a subtitles file you can upload next to it in YouTube Studio.'), el('div', { className: 'row' }, btn('Show in folder', () => S.reveal(P.name), 'go'), btn('Keep editing', () => d.close())));
   d.onclose = () => { v.pause(); v.removeAttribute('src'); };
+}
+
+// ---------- YouTube text ----------
+function youtube() {
+  pause(); const p = P.publish, copy = (text, b) => btn('Copy', async e => { await S.copy(text); const n = e.target; n.textContent = 'Copied'; setTimeout(() => { n.textContent = 'Copy'; }, 1200); }, 'bare');
+  const write = async () => { d.close(); await flush(); const { name } = P; await S.publish(name); if (P?.name !== name) return; P.publish = (await S.open(name)).publish; youtube(); };
+  const about = p && [p.description, p.chapters.join('\n')].filter(Boolean).join('\n\n');
+  const d = dialog('', el('h1', {}, 'YouTube text'), ...(p ? [el('div', { className: 'copies' }, p.titles.map(t => el('div', {}, el('span', {}, t), copy(t))), el('div', { className: 'long' }, el('span', {}, about), copy(about)))] : [el('p', {}, 'Claude reads the script and suggests titles, a description and chapters. Check them before you post.')]),
+    el('div', { className: 'row' }, btn(p ? 'Write it again' : 'Write it', write, p ? '' : 'go'), btn('Close', () => d.close(), p ? 'go' : '')));
+}
+
+// ---------- thumbnail ----------
+const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('That picture could not be opened.')); i.src = src; });
+async function thumbnail() {
+  pause(); await flush(); const { name } = P, spot = () => { const m = P.map[Math.max(0, P.map.findLastIndex(m => T >= m.at - .0005))]; return Math.min(m.end - .04, m.start + T - m.at); };
+  let art = await S.still({ name }); if (!art) art = await S.still({ name, at: spot() }); if (P?.name !== name) return;
+  let [back, you] = await Promise.all([loadImg(art.frame), loadImg(art.you)]); const [W, H] = P.edit.format === 'landscape' ? [1280, 720] : SIZES[P.edit.format];
+  const st = { text: (P.publish?.thumbnail?.[0] || P.edit.title).slice(0, 40), color: P.board.accent, size: 100, x: .5, y: .3, px: 0, py: 0, zoom: 100, backdrop: 'blur', order: 'behind', line: 8, ...P.board.thumb };
+  const c = el('canvas', { width: W, height: H, ariaLabel: 'Thumbnail. Drag the words or yourself to move them.' }), g = c.getContext('2d'); let edge = null, box = null;
+  const outline = () => { // white cutout edge, made once per picture because it is the slow part
+    edge = el('canvas', { width: W, height: H }); const e = edge.getContext('2d'); for (let i = 0; i < 24; i++) e.drawImage(you, Math.cos(i * Math.PI / 12) * st.line, Math.sin(i * Math.PI / 12) * st.line, W, H);
+    e.globalCompositeOperation = 'source-in'; e.fillStyle = '#fff'; e.fillRect(0, 0, W, H); };
+  const layout = () => { // break into the lines that allow the largest type
+    const words = st.text.trim().toUpperCase().split(/\s+/), wide = l => { g.font = '800 100px Studio'; g.letterSpacing = '-3px'; return g.measureText(l).width; }; let best = { px: 0, lines: [''] };
+    for (let n = 1; n <= Math.min(3, words.length); n++) { const goal = words.join(' ').length / n, lines = ['']; for (const w of words) { const l = lines.at(-1); if (l && (l + ' ' + w).length > goal + 2 && lines.length < n) lines.push(w); else lines[lines.length - 1] = l ? l + ' ' + w : w; }
+      const px = Math.min(W * .86 / Math.max(...lines.map(wide)) * 100, H * .62 / lines.length, H * .36); if (px > best.px) best = { px, lines }; }
+    return { ...best, px: best.px * st.size / 100 }; };
+  const words = () => { if (!st.text.trim()) { box = null; return; } const { px, lines } = layout(); g.font = `800 ${px}px Studio`; g.letterSpacing = -px * .03 + 'px'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+    box = { h: lines.length * px * .95, w: Math.max(...lines.map(l => g.measureText(l).width)) }; lines.forEach((l, i) => { const y = st.y * H + (i - (lines.length - 1) / 2) * px * .95; g.lineWidth = px * .13; g.strokeStyle = '#0c0e12'; g.strokeText(l, st.x * W, y); g.fillStyle = st.color; g.fillText(l, st.x * W, y); }); };
+  const draw = () => {
+    g.setTransform(1, 0, 0, 1, 0, 0); g.filter = { blur: 'blur(14px) brightness(.72)', dark: 'brightness(.4) saturate(.8)', plain: 'none' }[st.backdrop]; const pad = st.backdrop === 'blur' ? 30 : 0; g.drawImage(back, -pad, -pad, W + pad * 2, H + pad * 2); g.filter = 'none';
+    if (st.order === 'behind') words();
+    const k = st.zoom / 100; g.save(); g.translate(W / 2 + st.px * W, H + st.py * H); g.scale(k, k); g.translate(-W / 2, -H); if (st.line && st.backdrop !== 'plain') g.drawImage(edge, 0, 0); if (st.backdrop !== 'plain' || st.order === 'behind') g.drawImage(you, 0, 0, W, H); g.restore();
+    if (st.order !== 'behind') words(); };
+  const set = (k, v) => { st[k] = v; if (k === 'line') outline(); draw(); }, two = (label, map, k) => pickOne(label, map, st[k], v => set(k, v));
+  c.onpointerdown = e => { const r = c.getBoundingClientRect(), at = m => [(m.clientX - r.left) / r.width, (m.clientY - r.top) / r.height], [x, y] = at(e), text = box && Math.abs(x - st.x) * W < box.w / 2 && Math.abs(y - st.y) * H < box.h / 2, o = { ...st };
+    c.setPointerCapture(e.pointerId); c.onpointermove = m => { const [a, b] = at(m); if (text) { st.x = clamp(o.x + a - x, 0, 1); st.y = clamp(o.y + b - y, 0, 1); } else if (st.backdrop !== 'plain') { st.px = clamp(o.px + a - x, -.8, .8); st.py = clamp(o.py + b - y, -.5, .8); } draw(); }; c.onpointerup = () => { c.onpointermove = null; }; };
+  const input = el('input', { type: 'text', value: st.text, maxLength: 60, ariaLabel: 'Words', on: { input: e => set('text', e.target.value) } }), ideas = P.publish?.thumbnail || [];
+  const keep = () => edit(b => { b.thumb = { ...st }; }, '', nothing);
+  const d = dialog('wide thumb', el('h1', {}, 'Thumbnail'), el('div', { className: 'maker' }, el('div', { className: 'stage' }, c), el('div', { className: 'knobs' }, input, ideas.length ? el('div', { className: 'chips' }, ideas.map(t => btn(t, () => { input.value = t; set('text', t); }))) : null,
+    slider('Words', st.size, 30, 150, 1, v => v + '%', v => set('size', v)), slider('You', st.zoom, 50, 200, 1, v => v + '%', v => set('zoom', v)), slider('Outline', st.line, 0, 20, 1, v => v + ' px', v => set('line', v)),
+    two('Background', { blur: 'Blurred', dark: 'Darkened', plain: 'As filmed' }, 'backdrop'), two('Words go', { behind: 'Behind you', front: 'In front' }, 'order'), el('label', { className: 'tick' }, el('input', { type: 'color', value: st.color, on: { input: e => set('color', e.target.value) } }), 'Word color'),
+    btn('Use the frame at the playhead', async () => { keep(); d.close(); await S.still({ name, at: spot() }); if (P?.name === name) await thumbnail(); }, 'bare'))),
+    el('div', { className: 'row' }, btn('Save thumbnail', async () => { keep(); await S.saveThumb({ name, data: c.toDataURL('image/jpeg', .92) }); d.close(); toast('Saved in Finished as ' + name + '-thumbnail.jpg'); }, 'go'), btn('Close', () => { keep(); d.close(); })));
+  await document.fonts.load('800 100px Studio'); outline(); draw();
 }
 guard(home)();

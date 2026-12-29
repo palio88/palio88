@@ -22,6 +22,7 @@
   // els: frame (moves on "throw"), under (behind the person), over, caps
   function build(els, s) {
     const { W, H, dur } = s, wide = W > H, m = { ...MOTION, ...s.motion }, ease = EASES[m.ease] || EASES.soft, acts = [];
+    const clips = [...els.over.querySelectorAll('[data-clip]')]; // footage the renderer has already placed
     for (const k of ['under', 'over', 'caps']) els[k].replaceChildren();
     els.frame.style.transform = '';
     const enter = (n, at, extra = '', rise = m.rise) => acts.push(t => {
@@ -51,14 +52,24 @@
       if (ring) acts.push(t => { hold.style.transform = `rotateY(${(-200 * t / dur).toFixed(3)}deg)`; });
     }
     for (const p of s.photos || []) {
-      const n = div('rc-photo rc-' + p.style, els.over), img = document.createElement('img'); img.src = p.src; img.alt = ''; n.append(img);
+      const own = p.clip && clips.shift(), n = own || div('', els.over), img = own ? own.firstElementChild : document.createElement(p.clip ? 'video' : 'img');
+      n.className = 'rc-photo rc-' + p.style; if (own) els.over.append(own); else { if (p.clip) { img.muted = true; img.preload = 'auto'; } else img.alt = ''; img.src = p.src; n.append(img); }
       acts.push(t => {
         const on = t >= p.at && t < p.at + p.dur, x = clamp((t - p.at) / m.speed), e = ease(x), out = clamp((p.at + p.dur - t) / .18);
-        n.style.visibility = on ? 'visible' : 'hidden'; if (!on) return;
+        n.style.visibility = on ? 'visible' : 'hidden';
+        if (p.clip && !own) { // preview only: follow the playhead
+          const want = clamp(t - p.at, 0, (img.duration || 1e9) - .04), run = on && s.playing?.() && t - p.at < (img.duration || 0) - .05;
+          if (Math.abs(img.currentTime - want) > (run ? .25 : .03) && !img.seeking) img.currentTime = want;
+          if (run && img.paused) img.play().catch(() => {}); else if (!run && !img.paused) img.pause();
+        }
+        if (!on) return;
         n.style.opacity = Math.min(clamp(x * 2.2), out);
         n.style.transform = `translateY(${((1 - e) * m.rise).toFixed(2)}px)`; n.style.filter = x < 1 && m.blur ? `blur(${((1 - clamp(e)) * m.blur).toFixed(2)}px)` : '';
-        img.style.transform = p.style === 'full' ? `scale(${(1 + .06 * clamp((t - p.at) / p.dur)).toFixed(5)})` : '';
+        img.style.transform = p.style === 'full' && !p.clip ? `scale(${(1 + .06 * clamp((t - p.at) / p.dur)).toFixed(5)})` : '';
       });
+    }
+    if (s.enter === 'flash' || s.enter === 'dip') {
+      const n = div('rc-full', els.over); n.style.background = s.enter === 'flash' ? '#fff' : '#000'; acts.push(t => { n.style.opacity = 1 - clamp(t / .3); });
     }
     if (s.captions) {
       const gs = groups(s.words).map(g => {

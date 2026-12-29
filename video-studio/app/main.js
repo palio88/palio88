@@ -1,5 +1,5 @@
 // Rough Cut: desktop window over studio.py. Everything runs on this computer; no server is opened.
-const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, clipboard } = require('electron');
 const { spawn } = require('child_process');
 const fs = require('fs'), path = require('path'), os = require('os');
 const { pathToFileURL } = require('url');
@@ -90,12 +90,12 @@ const api = {
     const d = dir(name), f = x => path.join(d, x);
     return { name, base: pathToFileURL(d).href + '/', edit: readJson(f('edit.json')), board: readJson(f('storyboard.json'), null),
       words: readJson(f('words.json'), []), map: readJson(f('cut-map.json'), null), peaks: readJson(f('work/peaks.json'), []),
-      proxy: url(f('work/proxy.mp4')), final: url(f('final.mp4')) };
+      proxy: url(f('work/proxy.mp4')), clean: url(f('work/proxy-clean.mp4')), publish: readJson(f('publish.json'), null), final: url(f('final.mp4')) };
   },
   async pickFiles(kind) {
     const music = kind === 'music';
     const r = await dialog.showOpenDialog(win, { properties: music ? ['openFile'] : ['openFile', 'multiSelections'], filters: [music
-      ? { name: 'Music', extensions: ['mp3', 'm4a', 'wav', 'aac', 'flac', 'ogg'] } : { name: 'Pictures', extensions: ['jpg', 'jpeg', 'png', 'webp', 'heic', 'gif', 'tif', 'tiff'] }] });
+      ? { name: 'Music', extensions: ['mp3', 'm4a', 'wav', 'aac', 'flac', 'ogg'] } : { name: 'Pictures and clips', extensions: ['jpg', 'jpeg', 'png', 'webp', 'heic', 'gif', 'tif', 'tiff', 'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', 'mts'] }] });
     return r.canceled ? [] : r.filePaths;
   },
   async addFiles({ name, files, music }) {
@@ -142,6 +142,23 @@ const api = {
   },
   render(name) { dir(name); return studio('Making your video', ['render', name]); },
   suggest(name) { dir(name); return studio('Asking Claude', ['suggest', name]); },
+  clean(name) { dir(name); return studio('Reducing noise', ['clean', name]); },
+  publish(name) { dir(name); return studio('Asking Claude', ['publish', name]); },
+  copy(text) { clipboard.writeText(String(text)); return true; },
+  // The frame and the cut-out person as data, so the canvas may be saved. With no time, returns the last ones or null.
+  async still({ name, at }) {
+    const f = x => path.join(dir(name), 'thumbnail', x);
+    if (at != null) await studio('Preparing your thumbnail', ['still', name, '--at', String(Number(at))]);
+    if (!fs.existsSync(f('frame.png')) || !fs.existsSync(f('you.png'))) return null;
+    const data = x => 'data:image/png;base64,' + fs.readFileSync(f(x)).toString('base64');
+    return { frame: data('frame.png'), you: data('you.png') };
+  },
+  saveThumb({ name, data }) {
+    dir(name); const m = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/.exec(data);
+    if (!m) throw new Error('The thumbnail could not be saved.');
+    fs.mkdirSync(path.join(library(), 'Finished'), { recursive: true });
+    fs.writeFileSync(path.join(library(), 'Finished', name + '-thumbnail.jpg'), Buffer.from(m[1], 'base64')); return true;
+  },
   stop,
   reveal(name) { shell.showItemInFolder(path.join(library(), 'Finished', dir(name) && name + '.mp4')); },
 };

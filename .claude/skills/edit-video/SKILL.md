@@ -32,9 +32,13 @@ Top level, besides `scenes`:
 | `motion` | `ease` soft/snappy/smooth/bouncy, `rise` px, `blur` px, `speed` seconds |
 | `pool`, `photos` | picture files; placed ones as `{id, file, at, dur, style}` with style full/card/side |
 | `fx` | `{id, kind, at}`: whoosh, pop, boom, beat, ding, click |
+| `clean` | true reduces steady background noise (hiss, hum, fans) |
 | `music`, `levels` | one file; `voice` `music` `fx` in percent |
 
-Add files with `asset <name> <files>` (or `--music <file>`); it prints the paths to use. Times are seconds of the cut.
+Clips work anywhere in `photos`, not in `wall`/`ring`. Add files with `asset <name> <files>` (or `--music <file>`); it prints the paths to use. Times are seconds of the cut.
+
+`publish <name>` drafts YouTube titles, description and chapters into `publish.json`; `still <name> --at <seconds of the
+recording>` saves a frame and a cutout of the speaker in `thumbnail/`.
 
 Scenes: A scene runs until the next one's `start`,
 in seconds of the cut; the first starts at 0. Line starts up with `cut-words.json`.
@@ -44,6 +48,8 @@ in seconds of the cut; the first starts at 0. Line starts up with `cut-words.jso
 | `id` | unique; letters, digits, `-`, `_` |
 | `visual` | `none`, `behind` (big `text` behind the person, 1-3 words), `prompt` (`text` types into a bar), `card` (`text` + `subtext`), `wall` (3x3 images), `ring` (rotating images) |
 | `y` | for `behind`: top of the text, in % of frame height (default 9). Look at a frame and set it so the head overlaps the lower part of the text |
+| `zoom` | `punch` (closer on a key line) or `push` (slow) |
+| `enter` | `flash`, `dip` or `zoom`; omit for a straight cut |
 | `images` | paths inside the project folder, for `wall`/`ring`; omitted = the pool, or frames from this video |
 | `grade` | `golden`, `moody`, `cool`, `vivid`, `mono` or null; `reveal: true` wipes it on |
 | `exit` | `throw` flings the frame off screen |

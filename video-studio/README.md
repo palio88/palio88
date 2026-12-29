@@ -9,9 +9,14 @@ rendering all run on the machine Claude Code runs on, with no paid API.
 One screen: script, pictures, motion, sound, color and scenes around a live preview, over a layered timeline.
 
 - **Script:** untick a line to cut it, or click the words to fix a subtitle. Pauses are gone from the start.
-- **Pictures:** drop them in the window, click one to place it, drag it on the timeline to move it or its edge to stretch it.
+- **Pictures and clips:** drop them in the window, click one to place it, drag it on the timeline to move it or its edge to stretch it.
 - **Scenes:** choose what appears (words behind you, typing, card, photo wall or ring). `S` splits at the playhead.
+  Each scene can also punch in, push in slowly, or start with a flash, fade or zoom.
 - **Motion, Sound, Color:** how things arrive, effects and music with levels, and six looks.
+- **Reduce background noise** (under Sound) quiets steady hiss, hum and fans. It can't remove voices or barking.
+- **Thumbnail** puts your words behind a cutout of you; drag either to move it. Saved in `Finished/`.
+- **YouTube text** has Claude suggest titles, a description and chapters from the script.
+- Wide recordings are reframed around the speaker when you choose Shorts or Square.
 - **Let Claude edit** fills in visuals and sounds; one Undo takes it all back.
 - Space plays, arrows step a frame, Delete removes the selected item, Cmd/Ctrl+Z undoes.
 
