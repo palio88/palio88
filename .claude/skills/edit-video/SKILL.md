@@ -1,0 +1,38 @@
+---
+name: edit-video
+description: Edit a talking-head recording into a finished short video - cut silence and bad takes, storyboard, captions, motion graphics, colour grade, render. Use when the user gives footage to edit, asks for a reel/TikTok/short, or wants to change or re-render one.
+---
+
+# Edit a video
+
+Work in `video-studio/`. Run `python3 studio.py doctor` first; if anything is missing, `npm run setup`.
+Never commit footage, `projects/` or renders: the repository may be public.
+
+1. **Import.** `python3 studio.py new <name> <footage>` (`--format portrait|landscape|square`).
+   It removes silence, transcribes locally and flags likely retakes.
+2. **Rough cut.** Read the printed lines. Set `keep: false` in `projects/<name>/edit.json` for missed false
+   starts and bad takes (keep the last good take). To cut inside a line, split its segment in two at word times
+   from `words.json`, giving each a unique `id`. Run `cut <name>`. Tell the user what you cut and point them to
+   `projects/<name>/review.html`; they may reply `keep 1,3,4`, which is `cut <name> --keep 1,3,4`.
+3. **Storyboard, then stop.** Edit `projects/<name>/storyboard.json`, run `board <name>`, show the table and
+   wait for the user's OK before rendering. Vary the visuals and leave some scenes plain.
+4. **Render.** `render <name>`. Look at frames from every scene
+   (`ffmpeg -ss T -i final.mp4 -frames:v 1 x.jpg`) for overlap, cropped text and a covered face before you
+   deliver `projects/<name>/final.mp4`. Only changed scenes re-render; `--scene <id>` does one.
+
+## Storyboard fields
+
+Top level: `captions` (true/false), `accent` (`#rrggbb`), `scenes`. A scene runs until the next one's `start`,
+in seconds of `cut.mp4`; the first starts at 0. Line starts up with `cut-words.json`.
+
+| Field | Values |
+|---|---|
+| `id` | unique; letters, digits, `-`, `_` |
+| `visual` | `none`, `behind` (big `text` behind the person, 1-3 words), `prompt` (`text` types into a bar), `card` (`text` + `subtext`), `wall` (3x3 images), `ring` (rotating images) |
+| `y` | for `behind`: top of the text, in % of frame height (default 9). Look at a frame and set it so the head overlaps the lower part of the text |
+| `images` | paths inside the project folder, for `wall`/`ring`; omitted = frames from this video |
+| `grade` | `golden`, `moody` or null; `reveal: true` wipes it on |
+| `exit` | `throw` flings the frame off screen |
+| `captions` | `false` hides captions in this scene |
+
+For a look not listed, extend `scene_html` in `studio.py`. For alternate hooks, make one project per hook.

@@ -1,0 +1,6 @@
+# Footage and renders stay out of git (this repository may be public).
+node_modules/
+projects/
+footage/
+__pycache__/
+.venv/
