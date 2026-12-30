@@ -9,8 +9,12 @@ rendering all run on the machine Claude Code runs on, with no paid API.
 One screen: script, pictures, motion, sound, color and scenes around a live preview, over a layered timeline.
 
 - **Script:** untick a line to cut it, or click the words to fix a subtitle. Pauses are gone from the start.
+- **Subtitles:** size, height and highlight color, with an optional box around the word being spoken.
+- **Charts:** bars, a line or one big number. Type one `label, number` per line.
 - **Pictures and clips:** drop them in the window, click one to place it, drag it on the timeline to move it or its edge to stretch it.
-- **Scenes:** choose what appears (words behind you, typing, card, photo wall or ring). `S` splits at the playhead.
+- **Scenes:** choose what appears (words behind you, typing, card, chart, photo wall or ring). `S` splits at the playhead.
+  **Split** puts you in a box with your head over its edge, beside a heading or chart. **Cut out** puts you in front of a
+  moving backdrop: Night, Ember, Paper, Threads or your highlight color.
   Each scene can also punch in, push in slowly, or start with a flash, fade or zoom.
 - **Motion, Sound, Color:** how things arrive, effects and music with levels, and six looks.
 - **Reduce background noise** (under Sound) quiets steady hiss, hum and fans. It can't remove voices or barking.
@@ -20,8 +24,9 @@ One screen: script, pictures, motion, sound, color and scenes around a live prev
 - **Let Claude edit** fills in visuals and sounds; one Undo takes it all back.
 - Space plays, arrows step a frame, Delete removes the selected item, Cmd/Ctrl+Z undoes.
 
-The preview and the finished video are drawn by the same code (`app/scene.js`). The one difference: words "behind you"
-sit in front in the preview, because the cutout is made with the final video.
+The preview and the finished video are drawn by the same code (`app/scene.js`). The one difference: where you
+get cut out, the preview waits until you press **Show it now**, because that takes a while. On a computer without a
+graphics card, expect a minute or more per such scene, both there and in the final video.
 
 **Install** (once per computer, about 3 GB, no admin rights):
 
@@ -67,4 +72,5 @@ environment's network must allow `huggingface.co` and `us.aws.cdn.hf.co`.
 
 ## Built on
 
-[HyperFrames](https://github.com/heygen-com/hyperframes), [faster-whisper](https://github.com/SYSTRAN/faster-whisper), FFmpeg.
+[HyperFrames](https://github.com/heygen-com/hyperframes), [faster-whisper](https://github.com/SYSTRAN/faster-whisper), FFmpeg,
+[Paper Shaders](https://github.com/paper-design/shaders) for the moving backdrops (`backdrops.mjs`).

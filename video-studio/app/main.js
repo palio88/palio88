@@ -69,6 +69,10 @@ function stop() {
   else try { process.kill(-job.p.pid, 'SIGTERM'); } catch { /* already gone */ }
 }
 
+function cutouts(d) {
+  if (!fs.existsSync(d)) return {};
+  return Object.fromEntries(fs.readdirSync(d).filter(n => n.endsWith('.json')).map(n => [n.slice(0, -5), { pieces: readJson(path.join(d, n), []), url: url(path.join(d, n.slice(0, -5) + '.webm')) }]));
+}
 const api = {
   home() {
     const lib = library(), ok = !!lib && fs.existsSync(lib);
@@ -90,7 +94,7 @@ const api = {
     const d = dir(name), f = x => path.join(d, x);
     return { name, base: pathToFileURL(d).href + '/', edit: readJson(f('edit.json')), board: readJson(f('storyboard.json'), null),
       words: readJson(f('words.json'), []), map: readJson(f('cut-map.json'), null), peaks: readJson(f('work/peaks.json'), []),
-      proxy: url(f('work/proxy.mp4')), clean: url(f('work/proxy-clean.mp4')), publish: readJson(f('publish.json'), null), final: url(f('final.mp4')) };
+      proxy: url(f('work/proxy.mp4')), cutouts: cutouts(f('work/cutout')), clean: url(f('work/proxy-clean.mp4')), publish: readJson(f('publish.json'), null), final: url(f('final.mp4')) };
   },
   async pickFiles(kind) {
     const music = kind === 'music';
@@ -143,6 +147,7 @@ const api = {
   render(name) { dir(name); return studio('Making your video', ['render', name]); },
   suggest(name) { dir(name); return studio('Asking Claude', ['suggest', name]); },
   clean(name) { dir(name); return studio('Reducing noise', ['clean', name]); },
+  cutout({ name, scene }) { dir(name); if (!/^[\w-]+$/.test(scene)) throw new Error('Unknown scene'); return studio('Preparing the preview', ['cutout', name, '--scene', scene]); },
   publish(name) { dir(name); return studio('Asking Claude', ['publish', name]); },
   copy(text) { clipboard.writeText(String(text)); return true; },
   // The frame and the cut-out person as data, so the canvas may be saved. With no time, returns the last ones or null.
@@ -166,6 +171,7 @@ for (const [k, fn] of Object.entries(api)) {
   ipcMain.handle(k, async (_e, arg) => { try { return { ok: await fn(arg) }; } catch (e) { return { error: e.message }; } });
 }
 
+app.commandLine.appendSwitch('enable-unsafe-swiftshader'); // moving backdrops without a graphics card; only our own local page is ever loaded
 if (!app.requestSingleInstanceLock()) app.quit();
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 app.whenReady().then(() => {

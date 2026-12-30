@@ -29,7 +29,9 @@ Top level, besides `scenes`:
 | Field | Values |
 |---|---|
 | `captions`, `accent`, `cap_size`, `cap_place` | true/false; `#rrggbb`; `s` `m` `l`; `low` `middle` |
-| `motion` | `ease` soft/snappy/smooth/bouncy, `rise` px, `blur` px, `speed` seconds |
+| `cap_style` | `pill` puts a box around the spoken word; omit for colored words |
+| `backdrop` | behind `split` and `cutout`: `night` `ember` `paper` `threads` `accent` |
+| `motion` | `ease` soft/snappy/smooth/bouncy, `rise` px, `blur` px, `speed` seconds, `enter` rise/words/pop/wipe |
 | `pool`, `photos` | picture files; placed ones as `{id, file, at, dur, style}` with style full/card/side |
 | `fx` | `{id, kind, at}`: whoosh, pop, boom, beat, ding, click |
 | `clean` | true reduces steady background noise (hiss, hum, fans) |
@@ -46,7 +48,9 @@ in seconds of the cut; the first starts at 0. Line starts up with `cut-words.jso
 | Field | Values |
 |---|---|
 | `id` | unique; letters, digits, `-`, `_` |
-| `visual` | `none`, `behind` (big `text` behind the person, 1-3 words), `prompt` (`text` types into a bar), `card` (`text` + `subtext`), `wall` (3x3 images), `ring` (rotating images) |
+| `visual` | `none`, `behind` (big `text` behind the person, 1-3 words), `prompt` (`text` types into a bar), `card` (`text` + `subtext`), `chart` (below), `wall` (3x3 images), `ring` (rotating images) |
+| `layout` | `split` (speaker in a box; `text` is the heading, or put a chart or card beside them) or `cutout` (speaker over the backdrop). Omit for full screen. Slow to render, so use on a few scenes |
+| `chart`, `data`, `unit` | `bars` (1-6), `line` (up to 24) or `number` (1); `[{"label": "May", "value": 12}]`; `$`, `%`. `text` is the title. Use only numbers from the recording or the user |
 | `y` | for `behind`: top of the text, in % of frame height (default 9). Look at a frame and set it so the head overlaps the lower part of the text |
 | `zoom` | `punch` (closer on a key line) or `push` (slow) |
 | `enter` | `flash`, `dip` or `zoom`; omit for a straight cut |

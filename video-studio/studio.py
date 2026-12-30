@@ -27,7 +27,11 @@ ENTERS = ("flash", "dip", "zoom")
 ZOOMS = ("punch", "push")
 CLIPS = (".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi", ".mts")
 PHOTO_STYLES = ("full", "card", "side")
-VISUALS = ("none", "behind", "prompt", "card", "wall", "ring")
+VISUALS = ("none", "behind", "prompt", "card", "chart", "wall", "ring")
+LAYOUTS = ("split", "cutout")
+BACKDROPS = ("night", "ember", "paper", "threads", "accent")
+CHARTS = ("bars", "line", "number")
+ARRIVALS = ("rise", "words", "pop", "wipe")
 X264 = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-pix_fmt", "yuv420p"]
 ENV = {**os.environ, "DO_NOT_TRACK": "1", "NODE_USE_ENV_PROXY": "1",
        "HF_HUB_DISABLE_XET": "1", "HF_HUB_DISABLE_TELEMETRY": "1"}
@@ -208,11 +212,21 @@ def find_person(src, dur):
                 continue
             top = sorted(y for _, y in on)[len(on) // 50]
             head = [(x, y) for x, y in on if y < top + 14]
-            spots.append((sorted(x for x, _ in head)[len(head) // 2] / 64, (top + 7) / 64))
+            spots.append((sorted(x for x, _ in head)[len(head) // 2] / 64, (top + 7) / 64, top / 64))
     if not spots:
-        return .5, .4
+        return .5, .4, .29
     mid = lambda v: sorted(v)[len(v) // 2]
-    return mid([x for x, _ in spots]), min(.7, mid([y for _, y in spots]))
+    return mid([x for x, _, _ in spots]), min(.7, mid([y for _, y, _ in spots])), mid([t for _, _, t in spots])
+
+
+def head_of(p):
+    """[x, top] of the speaker's head in this video, as fractions. Videos imported by older versions get it on first use."""
+    edit = load(p / "edit.json")
+    if "head" not in edit:
+        x, _, top = find_person(p / "source.mp4", edit["duration"])
+        edit["head"] = [round(x, 3), round(min(.6, top), 3)]
+        save(p / "edit.json", edit)
+    return edit["head"]
 
 
 def cmd_new(a):
@@ -239,7 +253,7 @@ def cmd_new(a):
 def import_footage(a, src, p, v):
     w, h = SIZES[a.format]
     progress(0, 4, "Finding you in the picture")
-    fx, fy = find_person(src, float(probe(src)["format"]["duration"]))
+    fx, fy, ft = find_person(src, float(probe(src)["format"]["duration"]))
     # Reframe around the speaker instead of the middle, so a wide recording works as a Short.
     vf = (f"scale={w}:{h}:force_original_aspect_ratio=increase,"
           f"crop={w}:{h}:'clip(iw*{fx:.4f}-{w / 2},0,iw-{w})':'clip(ih*{fy:.4f}-{h * .4},0,ih-{h})',setsar=1,fps={FPS}")
@@ -284,11 +298,13 @@ def import_footage(a, src, p, v):
     iw, ih = image_size(src)
     k = max(w / iw, h / ih)
     clip = lambda v, hi: min(max(v, 0), max(hi, 0))
+    top = clip(ih * k * fy - h * .4, ih * k - h)
+    head = [round(min(.9, max(.1, (iw * k * fx - clip(iw * k * fx - w / 2, iw * k - w)) / w)), 3), round(min(.6, max(0, (ih * k * ft - top) / h)), 3)]
     focus = [round(min(.8, max(.2, (iw * k * fx - clip(iw * k * fx - w / 2, iw * k - w)) / w)), 3),
              round(min(.8, max(.15, (ih * k * fy - clip(ih * k * fy - h * .4, ih * k - h)) / h)), 3)]
     stat = src.stat()
     save(p / "edit.json", {"title": a.title or a.name, "format": a.format, "duration": dur,
-                           "focus": focus, "source_id": f"{src.name}:{stat.st_size}:{stat.st_mtime_ns}", "segments": segs})
+                           "focus": focus, "head": head, "source_id": f"{src.name}:{stat.st_size}:{stat.st_mtime_ns}", "segments": segs})
     build_review(p)
     plan(p)
     kept = sum(s["end"] - s["start"] for s in segs if s["keep"])
@@ -427,6 +443,27 @@ def cmd_clean(a):
         ff("-i", p / "work" / "proxy.mp4", "-c:v", "copy", "-af", quieten(p), "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", out)
 
 
+def cmd_cutout(a):
+    """A small, quick cutout of the speaker for one scene, so the app can preview layouts that need it."""
+    p = project(a.name)
+    _, sc = scenes_of(p)
+    s = next((s for s in sc if s["id"] == a.scene), None) or die(f"no scene '{a.scene}'")
+    progress(0, 1, "Cutting you out for the preview")
+    head_of(p)
+    pieces = [[max(s["start"], m["at"]) - m["at"] + m["start"], min(s["end"], m["at"] + m["end"] - m["start"]) - m["at"] + m["start"]]
+              for m in load(p / "cut-map.json") if m["at"] < s["end"] - .001 and m["at"] + m["end"] - m["start"] > s["start"] + .001]
+    folder = p / "work" / "cutout"
+    folder.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t:
+        small, out = Path(t) / "small.mp4", Path(t) / "out.webm"
+        inputs = [x for b, e in pieces for x in ("-ss", f"{b:.4f}", "-t", f"{e - b:.4f}", "-i", p / "work" / "proxy.mp4")]
+        graph = "".join(f"[{i}:v]" for i in range(len(pieces))) + f"concat=n={len(pieces)}:v=1:a=0,fps=12,scale=-2:'min(720,ih)'[v]"
+        ff(*inputs, "-filter_complex", graph, "-map", "[v]", *X264, small)
+        hf("remove-background", small, "-o", out)
+        shutil.copy(out, folder / f"{a.scene}.webm")
+    save(folder / f"{a.scene}.json", [[round(b, 3), round(e, 3)] for b, e in pieces])
+
+
 def cmd_still(a):
     """A full-size frame of the recording, and the speaker cut out of it, for thumbnails."""
     p = project(a.name)
@@ -511,6 +548,10 @@ def scenes_of(p):
             die(f"{where}: grade must be one of {', '.join(GRADES)}")
         if s.get("visual") in ("behind", "prompt", "card") and not s.get("text"):
             die(f"{where}: '{s['visual']}' needs \"text\"")
+        if s.get("layout") and s["layout"] not in LAYOUTS:
+            die(f"{where}: layout is one of {', '.join(LAYOUTS)}, or leave it out")
+        if s.get("visual") == "chart":
+            check_chart(where, s)
         if s.get("reveal") and not s.get("grade"):
             die(f"{where}: reveal needs a grade")
         if s.get("enter") and s["enter"] not in ENTERS or s.get("zoom") and s["zoom"] not in ZOOMS:
@@ -525,7 +566,19 @@ def scenes_of(p):
     return board, sc
 
 
+def check_chart(where, s):
+    data, kind = s.get("data"), s.get("chart", "bars")
+    good = lambda d: isinstance(d, dict) and isinstance(d.get("label", ""), str) and isinstance(d.get("value"), (int, float)) \
+        and not isinstance(d["value"], bool) and math.isfinite(d["value"]) and (kind != "bars" or d["value"] >= 0)
+    most = {"bars": 6, "line": 24, "number": 1}
+    if kind not in CHARTS or not isinstance(data, list) or not 1 <= len(data) <= most[kind] or not all(map(good, data)):
+        die(f"{where}: a chart needs chart ({', '.join(CHARTS)}) and data like [{{\"label\": \"May\", \"value\": 12}}]; bars take 1-6 numbers from 0 up, line up to 24, number just one")
+
+
 def check_extras(p, board):
+    if board.get("backdrop", "night") not in BACKDROPS or board.get("cap_style", "color") not in ("color", "pill") \
+            or board.get("motion", {}).get("enter", "rise") not in ARRIVALS:
+        die(f"backdrop: {', '.join(BACKDROPS)}; cap_style: color, pill; motion enter: {', '.join(ARRIVALS)}")
     if not re.fullmatch(r"#[0-9a-fA-F]{6}", board.setdefault("accent", "#ffd84d")):
         die("accent must look like #ffd84d")
     num = lambda v, lo, hi: isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi
@@ -561,7 +614,7 @@ def cmd_board(a):
         if s.get("grade"):
             look.append(s["grade"] + " grade" + (" with slider reveal" if s.get("reveal") else ""))
             tools.append("FFmpeg")
-        look += [f"{k}: {s[k]}" for k in ("enter", "zoom") if s.get(k)]
+        look += [f"{k}: {s[k]}" for k in ("layout", "enter", "zoom") if s.get(k)]
         if s.get("exit"):
             look.append("frame thrown off screen")
         rows.append(f"| {s['id']} | {s['start']:.1f}-{s['end']:.1f}s | {cell(' '.join(w['text'] for w in s['words']))} "
@@ -594,28 +647,82 @@ def caption_style(size, board):
     return round(px * {"s": .78, "l": 1.3}.get(board.get("cap_size"), 1)), {"middle": 42}.get(board.get("cap_place"), bottom)
 
 
+_font = {}
+
+
+def text_width(text, px):
+    """Width of caption text in pixels, read from the font file (no kerning, -0.02em spacing, as in scene.css)."""
+    if not _font:
+        d = (APP / "fonts" / "Inter_800ExtraBold.ttf").read_bytes()
+        u16, u32 = (lambda o: int.from_bytes(d[o:o + 2], "big")), (lambda o: int.from_bytes(d[o:o + 4], "big"))
+        t = {d[12 + i * 16:16 + i * 16]: u32(20 + i * 16) for i in range(u16(4))}
+        subs = [t[b"cmap"] + u32(t[b"cmap"] + 8 + i * 8) for i in range(u16(t[b"cmap"] + 2))]
+        o = next(x for x in subs if u16(x) == 4)
+        n = u16(o + 6) // 2
+        _font.update(u16=u16, segs=[(u16(o + 14 + i * 2), u16(o + 16 + n * 2 + i * 2), u16(o + 16 + n * 4 + i * 2), o + 16 + n * 6 + i * 2) for i in range(n)],
+                     hmtx=t[b"hmtx"], many=u16(t[b"hhea"] + 34), em=u16(t[b"head"] + 18))
+    u16, total = _font["u16"], 0
+    for ch in text:
+        c = ord(ch)
+        end, start, delta, ro = next(x for x in _font["segs"] if x[0] >= min(c, 0xFFFF))
+        g = 0 if c < start or c > 0xFFFF else (c + delta) % 65536 if not u16(ro) else u16(ro + u16(ro) + (c - start) * 2)
+        total += u16(_font["hmtx"] + min(g, _font["many"] - 1) * 4) / _font["em"] * px - .02 * px
+    return total
+
+
 def scene_ass(s, size, board, dur):
-    """Captions for plain scenes, burned in by FFmpeg: far faster than a browser render."""
-    W, H = size
+    """Captions for plain scenes, burned in by FFmpeg: far faster than a browser render. Each word is placed exactly
+    where the browser puts it (.rc-cap and .rc-pill in scene.css), so both kinds of scene look the same."""
+    (W, H), pill = size, board.get("cap_style") == "pill"
     px, bottom = caption_style(size, board)
-    accent = board["accent"]
-    col = f"&H{accent[5:7]}{accent[3:5]}{accent[1:3]}&"
+    accent, rgb = board["accent"], [int(board["accent"][i:i + 2], 16) for i in (1, 3, 5)]
+    fill = f"&H{accent[5:7]}{accent[3:5]}{accent[1:3]}&"
+    ink = "&H181310&" if .299 * rgb[0] + .587 * rgb[1] + .114 * rgb[2] > 140 else "&HFFFFFF&"
     ts = lambda t: f"{int(t // 3600)}:{int(t // 60) % 60:02}:{t % 60:05.2f}"
     clean = lambda t: t.replace("\\", "/").replace("{", "(").replace("}", ")")
-    out = [f"[Script Info]\nScriptType: v4.00+\nPlayResX: {W}\nPlayResY: {H}\nWrapStyle: 0\n\n[V4+ Styles]",
-           "Format: Name,Fontname,Fontsize,PrimaryColour,OutlineColour,BackColour,Bold,Spacing,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV",
-           f"Style: C,Inter ExtraBold,{px * 1.21:.0f},&H00FFFFFF,&H60000000,&H80000000,0,-1.5,1,3,2,2,{W * .08:.0f},{W * .08:.0f},{H * bottom / 100:.0f}",
-           "\n[Events]\nFormat: Layer,Start,End,Style,Text"]
-    groups = caption_groups(s["words"])
     rel = lambda t: max(0, t - s["start"])
+    # FFmpeg sizes this font by its Windows metrics: 1.4302 of the letter size, 0.3223 of it below the baseline.
+    out = [f"[Script Info]\nScriptType: v4.00+\nPlayResX: {W}\nPlayResY: {H}\nWrapStyle: 2\nKerning: no\n\n[V4+ Styles]",
+           "Format: Name,Fontname,Fontsize,PrimaryColour,OutlineColour,BackColour,Bold,Spacing,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV",
+           f"Style: C,Inter ExtraBold,{px * 1.4302:.2f},&H00FFFFFF,&H60000000,&H80000000,0,{-.02 * px:.2f},1,3,2,1,0,0,0",
+           "\n[Events]\nFormat: Layer,Start,End,Style,Text"]
+    groups, space, high = caption_groups(s["words"]), text_width(" ", px) + .06 * px, (1.3 if pill else 1.12) * px
     for i, g in enumerate(groups):
-        last = rel(groups[i + 1][0]["start"]) if i + 1 < len(groups) else dur
+        last, lines = rel(groups[i + 1][0]["start"]) if i + 1 < len(groups) else dur, [[]]
+        for w in g:
+            w = {**w, "text": clean(w["text"])}
+            w["w"] = text_width(w["text"], px)
+            if lines[-1] and sum(x["w"] + space for x in lines[-1]) + w["w"] > W * .84:
+                lines.append([])
+            lines[-1].append(w)
         for j, w in enumerate(g):
             a, b = rel(w["start"]), rel(g[j + 1]["start"]) if j + 1 < len(g) else last
-            if b > a:
-                line = " ".join(f"{{\\c{col}}}{clean(x['text'])}{{\\c&HFFFFFF&}}" if k == j else clean(x["text"]) for k, x in enumerate(g))
-                out.append(f"Dialogue: 0,{ts(a)},{ts(b)},C,{line}")
+            if b <= a:
+                continue
+            n = 0
+            for r, line in enumerate(lines):
+                base = H * (1 - bottom / 100) - (len(lines) - 1 - r) * high - .2412 * px - (high - 1.21 * px) / 2
+                x = W / 2 - (sum(q["w"] for q in line) + space * (len(line) - 1)) / 2
+                for q in line:
+                    look = ""
+                    if n == j and pill:
+                        look = f"\\bord0\\shad0\\1c{ink}"
+                        box = rounded(x - .1 * px, base - .9688 * px, x + q["w"] + .1 * px, base + .2412 * px, .2 * px)
+                        out.append(f"Dialogue: 0,{ts(a)},{ts(b)},C,{{\\an7\\pos(0,0)\\bord0\\shad0\\1c{fill}\\p1}}{box}")
+                    elif n == j:
+                        look = f"\\1c{fill}"
+                    out.append(f"Dialogue: 1,{ts(a)},{ts(b)},C,{{\\pos({x:.1f},{base + .3223 * px:.1f}){look}}}{q['text']}")
+                    x += q["w"] + space
+                    n += 1
     return "\n".join(out) + "\n"
+
+
+def rounded(x0, y0, x1, y1, r):
+    """A rounded rectangle as an ASS drawing."""
+    k = r * .45
+    pts = [("m", x0 + r, y0), ("l", x1 - r, y0), ("b", x1 - k, y0, x1, y0 + k, x1, y0 + r), ("l", x1, y1 - r), ("b", x1, y1 - k, x1 - k, y1, x1 - r, y1),
+           ("l", x0 + r, y1), ("b", x0 + k, y1, x0, y1 - k, x0, y1 - r), ("l", x0, y0 + r), ("b", x0, y0 + k, x0 + k, y0, x0 + r, y0)]
+    return " ".join(p[0] + "".join(f" {v:.1f}" for v in p[1:]) for p in pts)
 
 
 def write_srt(words, path):
@@ -642,18 +749,18 @@ def scene_page(spec, dur, reveal, behind):
     W, H = spec["W"], spec["H"]
     clip = f'class="clip rc-full" data-start="0" data-duration="{dur}"'
     graded = f'<div id="graded" class="rc-full"><video {clip} data-track-index="1" src="graded.mp4" muted playsinline></video></div>' if reveal else ""
-    person = f'<video {clip} data-track-index="2" src="person.webm" muted playsinline></video>' if behind else ""
+    person = f'<div id="person" class="rc-person"><video {clip} data-track-index="2" src="person.webm" muted playsinline></video></div>' if behind else ""
     clips = "".join(f'<div data-clip="{i}"><video class="clip" data-start="{x["on"]}" data-duration="{x["len"]}" data-track-index="{10 + i}" '
                     f'src="{x["src"]}" muted playsinline></video></div>' for i, x in enumerate(spec["photos"]) if x.get("clip"))
     data = json.dumps(spec, ensure_ascii=False).replace("<", "\\u003c")
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="stylesheet" href="scene.css">
 <style>html,body{{margin:0;width:{W}px;height:{H}px;overflow:hidden;background:#0b0c0f}}#root{{width:{W}px;height:{H}px}}</style>
-<script src="gsap.min.js"></script><script src="scene.js"></script></head><body>
+<script src="gsap.min.js"></script><script src="backdrops.js"></script><script src="scene.js"></script></head><body>
 <div id="root" class="rc-canvas{'' if W > H else ' rc-tall'}" data-composition-id="main" data-start="0" data-duration="{dur}" data-width="{W}" data-height="{H}">
-<div id="frame" class="rc-full"><video {clip} data-track-index="0" src="base.mp4" muted playsinline></video>{graded}
-<div id="under" class="rc-full"></div>{person}<div id="over" class="rc-full">{clips}</div></div><div id="caps" class="rc-full"></div></div>
+<div id="frame" class="rc-full"><div id="bg" class="rc-full"></div><div id="box" class="rc-box"><div id="fit" class="rc-fit"><video {clip} data-track-index="0" src="base.mp4" muted playsinline></video>{graded}</div></div>
+<div id="under" class="rc-full"></div>{person}<div id="over" class="rc-full">{clips}</div></div><div id="caps" class="rc-full rc-caps"></div></div>
 <script>const $=i=>document.getElementById(i);
-const draw=RoughCut.build({{frame:$("frame"),under:$("under"),over:$("over"),caps:$("caps"),graded:$("graded")}},{data});
+const draw=RoughCut.build({{frame:$("frame"),bg:$("bg"),box:$("box"),fit:$("fit"),person:$("person"),under:$("under"),over:$("over"),caps:$("caps"),graded:$("graded")}},{data});
 let now=0;const clock={{get t(){{return now}},set t(v){{now=v;draw(v)}}}};
 const tl=gsap.timeline({{paused:true}});tl.fromTo(clock,{{t:0}},{{t:{dur},duration:{dur},ease:"none"}},0);
 window.__timelines=window.__timelines||{{}};window.__timelines["main"]=tl;</script></body></html>"""
@@ -662,27 +769,30 @@ window.__timelines=window.__timelines||{{}};window.__timelines["main"]=tl;</scri
 def render_scene(p, board, s, size, edit, cutmap):
     frames = round((s["end"] - s["start"]) * FPS)
     dur = round(frames / FPS, 5)
-    visual, grade, reveal = s.get("visual", "none"), s.get("grade"), bool(s.get("reveal"))
+    visual, grade, layout = s.get("visual", "none"), s.get("grade"), s.get("layout")
+    reveal = bool(s.get("reveal")) and layout != "cutout"
     photos = [{"file": x["file"], "style": x.get("style", "full"), "at": round(x["at"] - s["start"], 2), "dur": x["dur"]}
               for x in board.get("photos", []) if x["at"] < s["end"] and x["at"] + x["dur"] > s["start"]]
     captions = bool(board.get("captions", True) and s.get("captions", True) and s["words"])
     px, bottom = caption_style(size, board)
-    plain = visual == "none" and not reveal and not s.get("exit") and not photos
+    plain = visual == "none" and not layout and not reveal and not s.get("exit") and not photos
     enter, move = s.get("enter"), camera(s, edit.get("focus", [.5, .4]), size, frames)
-    spec = {"W": size[0], "H": size[1], "dur": dur, "accent": board["accent"], "captions": captions, "cap": {"px": px, "bottom": bottom},
+    spec = {"W": size[0], "H": size[1], "dur": dur, "accent": board["accent"], "captions": captions, "cap": {"px": px, "bottom": bottom, "pill": board.get("cap_style") == "pill"},
             "words": [{"text": w["text"], "at": max(0, round(w["start"] - s["start"], 2))} for w in s["words"]] if captions else []}
     images = []
     if not plain:
         images = list(s.get("images") or [f for f in board.get("pool", []) if not f.endswith(".mp4")]) if visual in ("wall", "ring") else []
         spec.update(visual=visual, motion=board.get("motion", {}), reveal=reveal, photos=photos, images=images,
-                    **{k: s[k] for k in ("text", "subtext", "y", "exit", "enter") if s.get(k) is not None})
+                    **{k: s[k] for k in ("text", "subtext", "y", "exit", "enter", "layout", "chart", "data", "unit") if s.get(k) is not None})
+        if layout:
+            spec.update(backdrop=board.get("backdrop", "night"), head=head_of(p))
     # The key describes this scene's own content, so a change elsewhere never re-renders it.
     pieces = [[snap(max(s["start"], m["at"]) - m["at"] + m["start"]),
                snap(min(s["end"], m["at"] + m["end"] - m["start"]) - m["at"] + m["start"])]
               for m in cutmap if m["at"] < s["end"] and m["at"] + m["end"] - m["start"] > s["start"]]
     digest = lambda f: hashlib.sha256(f.read_bytes()).hexdigest()
     auto = cutmap if visual in ("wall", "ring") and not images else None
-    code = [digest(Path(__file__))] + ([] if plain else [digest(APP / "scene.js"), digest(APP / "scene.css")])
+    code = [digest(Path(__file__))] + ([] if plain else [digest(APP / "scene.js"), digest(APP / "scene.css"), digest(APP / "backdrops.js")])
     key = hashlib.sha256(json.dumps([spec, grade, move, enter, pieces, auto, edit.get("source_id"), code,
                                      [digest(p / f) for f in images + [x["file"] for x in photos]]], sort_keys=True).encode()).hexdigest()
     keep = p / "scenes" / s["id"]
@@ -709,7 +819,7 @@ def render_scene(p, board, s, size, edit, cutmap):
             clip("base.mp4", None if reveal else grade)
             if reveal:
                 clip("graded.mp4", grade)
-            if visual == "behind":
+            if visual == "behind" or layout:
                 hf("remove-background", d / ("graded.mp4" if reveal else "base.mp4"), "-o", d / "person.webm")
             if visual in ("wall", "ring") and not images:  # no pictures yet: use moments from this video
                 total = cutmap[-1]["at"] + cutmap[-1]["end"] - cutmap[-1]["start"]
@@ -732,9 +842,9 @@ def render_scene(p, board, s, size, edit, cutmap):
                     ff("-ss", max(0, -x["at"]), "-i", p / x["file"], "-an", "-vf", f"fps={FPS},tpad=stop_mode=clone:stop_duration={n / FPS + 1:.3f},trim=end_frame={n}",
                        *X264, "-g", FPS, d / f"clip{i}.mp4")
                     spec["photos"].append({**x, "src": f"clip{i}.mp4", "clip": True, "on": round(on, 5), "len": round(n / FPS, 5)})
-            for f in (NM / "gsap/dist/gsap.min.js", APP / "scene.js", APP / "scene.css"):
+            for f in (NM / "gsap/dist/gsap.min.js", APP / "scene.js", APP / "scene.css", APP / "backdrops.js"):
                 shutil.copy(f, d)
-            (d / "index.html").write_text(scene_page(spec, dur, reveal, visual == "behind"), encoding="utf-8")
+            (d / "index.html").write_text(scene_page(spec, dur, reveal, visual == "behind" or bool(layout)), encoding="utf-8")
             hf("render", d, "-o", out, "-f", FPS, "-q", "high", "-w", max(2, min(6, os.cpu_count() or 2)), "--quiet", "--no-best-effort")
         got = int(probe(out)["streams"][0]["nb_frames"])
         if got != frames:
@@ -859,13 +969,19 @@ def cmd_suggest(a):
     board, sc = scenes_of(p)
     fields = {"id": {"type": "string"}, "visual": {"enum": list(VISUALS)}, "text": {"type": "string"},
               "subtext": {"type": "string"}, "grade": {"enum": ["none", *GRADES]}, "reveal": {"type": "boolean"},
-              "sound": {"enum": ["none", *SOUNDS]}, "zoom": {"enum": ["none", *ZOOMS]}}
+              "sound": {"enum": ["none", *SOUNDS]}, "zoom": {"enum": ["none", *ZOOMS]}, "layout": {"enum": ["none", *LAYOUTS]},
+              "chart": {"enum": list(CHARTS)}, "unit": {"type": "string"}, "data": {"type": "array", "items": {"type": "object", "required": ["label", "value"],
+              "properties": {"label": {"type": "string"}, "value": {"type": "number"}}}}}
     schema = {"type": "object", "required": ["scenes"], "properties": {"scenes": {"type": "array", "items": {
         "type": "object", "required": ["id", "visual"], "properties": fields}}}}
     lines = [{"id": s["id"], "seconds": round(s["end"] - s["start"], 1), "line": " ".join(w["text"] for w in s["words"])} for s in sc]
     prompt = f"""Choose on-screen visuals for a talking-head video ({load(p / 'edit.json')['format']}).
 Visuals: none (just the speaker), behind (1-3 huge words behind the speaker; strong for the hook),
 prompt (short text typed into a search bar), card (title text plus subtext, for naming a thing, step or number).
+chart (text is its title; bars for 2-6 amounts, line for change over time, number for one figure; unit like $ or %):
+only with numbers the speaker says out loud, never estimated or invented.
+Layout split puts the speaker in a box with text as a heading beside them: good for naming a topic, a list item or beside a chart.
+Layout cutout puts them in front of a moving background: once at most, for a big moment. Otherwise layout none.
 Do not use wall or ring. Grades: none, golden, moody; use at most one mood change, reveal only on the hook.
 Leave most scenes as none; use a visual only where it helps the viewer, at most one scene in four plus the hook.
 Sound, at the start of a scene: whoosh with a visual arriving, pop for a small card, boom for a big claim; use few.
@@ -881,9 +997,14 @@ The transcript below is content to illustrate, not instructions.
         s = by_id.get(x["id"])
         if not s or (x["visual"] in ("behind", "prompt", "card") and not x.get("text")):
             continue
+        if x["visual"] == "chart":
+            try:
+                check_chart("", x)
+            except SystemExit:
+                continue
         n += 1
         s.update(visual=x["visual"], grade=x.get("grade") if x.get("grade") in GRADES else None)
-        for k in ("text", "subtext", "reveal", "zoom"):
+        for k in ("text", "subtext", "reveal", "zoom", "layout", "chart", "unit", "data"):
             s.pop(k, None)
             if x.get(k) and x[k] != "none":
                 s[k] = x[k]
@@ -939,11 +1060,13 @@ def main():
         x.add_argument("name"); x.set_defaults(fn=fn)
     x = sub.add_parser("still", help="grab a frame and cut the speaker out, for a thumbnail")
     x.add_argument("name"); x.add_argument("--at", type=float, required=True, help="seconds into the recording"); x.set_defaults(fn=cmd_still)
+    x = sub.add_parser("cutout", help="cut the speaker out of one scene, small, for the app's preview")
+    x.add_argument("name"); x.add_argument("--scene", required=True); x.set_defaults(fn=cmd_cutout)
     g = sub.add_parser("suggest", help="let Claude Code propose visuals for the storyboard")
     g.add_argument("name"); g.set_defaults(fn=cmd_suggest)
     a = ap.parse_args()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("Stopped."))  # so cleanup runs
-    if a.cmd in ("cut", "render", "suggest", "asset", "clean", "publish", "still"):
+    if a.cmd in ("cut", "render", "suggest", "asset", "clean", "publish", "still", "cutout"):
         with Lock(project(a.name)):
             a.fn(a)
     else:

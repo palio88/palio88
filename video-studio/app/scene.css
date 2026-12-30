@@ -18,4 +18,17 @@
 .rc-card.rc-photo{padding:0;left:19%;right:19%;top:10%;bottom:30%;background:none;border-radius:32px}
 .rc-side{left:52%;right:4%;top:9%;bottom:20%;border-radius:28px;box-shadow:0 24px 70px #0008}
 .rc-tall .rc-side{left:8%;right:8%;top:6%;bottom:58%}
-.rc-cap{position:absolute;left:8%;right:8%;text-align:center;font-weight:800;line-height:1.12;letter-spacing:-.02em;text-shadow:0 4px 22px #000c,0 0 5px #000}
+.rc-cap{position:absolute;left:8%;right:8%;text-align:center;font-weight:800;line-height:1.12;letter-spacing:-.02em;word-spacing:.06em;font-kerning:none;text-shadow:0 4px 22px #000c,0 0 5px #000}
+.rc-box{position:absolute}.rc-fit,.rc-person{position:absolute}
+.rc-w{display:inline-block}
+.rc-chart .rc-t{font-size:46px}.rc-chart .rc-t+*{margin-top:34px}.rc-big{font-weight:800;font-size:190px;line-height:1;letter-spacing:-.04em;font-variant-numeric:tabular-nums}
+.rc-bars{display:grid;gap:10px}.rc-l{font-size:32px;color:#c3c9d3}.rc-row{display:flex;align-items:center;gap:20px;height:44px;margin-bottom:14px}.rc-b{height:26px;border-radius:0 8px 8px 0;flex:none}.rc-v{font-weight:600;font-size:38px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.rc-line{display:block;width:100%;overflow:visible}.rc-ends{display:flex;justify-content:space-between;font-size:30px;color:#c3c9d3;margin-top:14px}
+.rc-split .rc-card:not(.rc-photo),.rc-split .rc-bar{position:absolute;left:0;top:0;bottom:0;margin:auto 0;height:fit-content;max-height:100%;width:100%!important}
+.rc-split .rc-card:not(.rc-photo){padding:36px 40px}.rc-split .rc-bars{gap:4px}.rc-split .rc-row{margin-bottom:4px}
+.rc-split .rc-photo,.rc-split .rc-wall{left:0;right:0;top:0;bottom:0;width:auto;height:auto;border-radius:32px;overflow:hidden}.rc-titled .rc-photo,.rc-titled .rc-wall,.rc-titled .rc-stage{top:36%}
+.rc-split .rc-stage{background:none}.rc-split .rc-ring{scale:.62;top:50%}
+.rc-title{position:absolute;left:0;right:0;top:0;height:33%;display:grid;place-content:center;text-align:center;font-weight:800;line-height:1;letter-spacing:-.04em;overflow-wrap:anywhere}.rc-title:has(.rc-w){display:block;align-content:center}
+.rc-light .rc-title{color:#14171c}.rc-light .rc-cap{text-shadow:none}
+.rc-split .rc-cap{bottom:57.8%}.rc-canvas:not(.rc-tall) .rc-split .rc-cap{left:4%;right:48%;bottom:9%}
+.rc-pill{line-height:1.3;}.rc-pill span{padding:0 .1em;margin:0 -.1em;border-radius:.2em}

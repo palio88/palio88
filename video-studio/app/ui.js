@@ -60,12 +60,14 @@ addEventListener('drop', guard(async e => {
 }));
 
 // ---------- project state ----------
-const LOOKS = { none: 'Just you', behind: 'Behind you', prompt: 'Typing', card: 'Card', wall: 'Photo wall', ring: 'Photo ring' };
+const LOOKS = { none: 'Just you', behind: 'Behind you', prompt: 'Typing', card: 'Card', chart: 'Chart', wall: 'Photo wall', ring: 'Photo ring' };
 const NEEDS = ['behind', 'prompt', 'card'];
 const GRADES = { '': ['Natural', ''], golden: ['Golden', 'sepia(.28) saturate(1.3) contrast(1.05)'], moody: ['Moody', 'saturate(.72) brightness(.86) contrast(1.06)'], cool: ['Cool', 'hue-rotate(-8deg) saturate(.95) brightness(1.01) contrast(1.04)'], vivid: ['Vivid', 'saturate(1.35) contrast(1.1)'], mono: ['Mono', 'grayscale(1) contrast(1.12)'] };
 const SIZES = { landscape: [1920, 1080], portrait: [1080, 1920], square: [1080, 1080] };
 const CLIP = /\.mp4$/i, isClip = f => CLIP.test(f), stills = b => b.pool.filter(f => !isClip(f));
 const ZOOMS = { '': 'Still', punch: 'Punch in', push: 'Slow push' }, ENTERS = { '': 'Straight cut', flash: 'Flash', dip: 'Fade from black', zoom: 'Zoom' };
+const LAYOUTS = { '': 'Full screen', split: 'Split', cutout: 'Cut out' }, BACKDROPS = { night: 'Night', ember: 'Ember', paper: 'Paper', threads: 'Threads', accent: 'Highlight color' };
+const CHARTS = { bars: 'Bars', line: 'Line', number: 'Big number' };
 const FX = ['whoosh', 'pop', 'boom', 'beat', 'ding', 'click'];
 let sel = {}, undo = [], redo = [], timer = null, chain = Promise.resolve(), zoom = 0;
 const D = {};          // editor elements
@@ -116,7 +118,7 @@ function play() {
   if (P.board.music) { music.volume = clamp(P.board.levels.music / 100, 0, 1); syncMusic(); music.play().catch(() => {}); }
   D.play.replaceChildren(svg(PAUSE)); D.play.ariaLabel = 'Pause'; requestAnimationFrame(tick);
 }
-function pause() { playing = false; D.video?.pause(); music.pause(); D.play?.replaceChildren(svg(PLAY)); if (D.play) D.play.ariaLabel = 'Play'; }
+function pause() { playing = false; D.video?.pause(); music.pause(); D.personVideo?.pause(); D.play?.replaceChildren(svg(PLAY)); if (D.play) D.play.ariaLabel = 'Play'; }
 function tick() {
   if (!playing || !P) return;
   const v = D.video, m = P.map[seg];
@@ -127,21 +129,35 @@ function tick() {
   for (const f of P.board.fx) if (f.at >= seenT && f.at < T) ding(f.kind);
   seenT = Math.max(seenT, T); frame(true); requestAnimationFrame(tick);
 }
-const capStyle = () => { const [W, H] = SIZES[P.edit.format], b = P.board, [px, low] = W > H ? [60, 8] : [76, 20]; return { px: Math.round(px * ({ s: .78, l: 1.3 }[b.cap_size] || 1)), bottom: b.cap_place === 'middle' ? 42 : low }; };
+const capStyle = () => { const [W, H] = SIZES[P.edit.format], b = P.board, [px, low] = W > H ? [60, 8] : [76, 20]; return { px: Math.round(px * ({ s: .78, l: 1.3 }[b.cap_size] || 1)), bottom: b.cap_place === 'middle' ? 42 : low, pill: b.cap_style === 'pill' }; };
+// The speaker cut out of a scene, if it was made for exactly this cut.
+function cutout(s, end) {
+  const c = P.cutouts?.[s.id], now = P.map.filter(m => m.at < end - .001 && m.at + m.end - m.start > s.start + .001).map(m => [Math.max(s.start, m.at) - m.at + m.start, Math.min(end, m.at + m.end - m.start) - m.at + m.start]);
+  return c && c.pieces.length === now.length && c.pieces.every((p, i) => Math.abs(p[0] - now[i][0]) < .05 && Math.abs(p[1] - now[i][1]) < .05) ? c.url : null;
+}
+const needsCutout = s => !!s.layout || s.visual === 'behind';
+function followPerson(t) {
+  const v = D.personVideo; if (D.person.hidden) return; const want = clamp(t, 0, (v.duration || 1e9) - .05), run = playing && want === t;
+  if (Math.abs(v.currentTime - want) > (run ? .15 : .04) && !v.seeking) v.currentTime = want;
+  if (run && v.paused) v.play().catch(() => {}); else if (!run && !v.paused) v.pause();
+}
+async function makeCutout() { const id = scenes()[sceneAt(T)].id, { name } = P; pause(); await flush(); await S.cutout({ name, scene: id }); if (P?.name !== name) return; const p = await S.open(name); P.cutouts = p.cutouts; P.edit = p.edit; built = null; frame(); }
 function frame(follow) {
   const b = P.board, i = sceneAt(T), s = scenes()[i], end = sceneEnd(i), [W, H] = SIZES[P.edit.format];
   if (built !== i) {
     built = i; D.graded.style.display = s.grade ? '' : 'none'; D.graded.style.backdropFilter = GRADES[s.grade || ''][1]; D.graded.style.clipPath = '';
-    drawScene = RC.build({ frame: D.frame, under: D.under, over: D.over, caps: D.caps, graded: s.grade ? D.graded : null }, {
-      ...s, W, H, dur: end - s.start, accent: b.accent, motion: b.motion, images: (s.images || stills(b)).map(f => P.base + f), playing: () => playing, captions: b.captions !== false && s.captions !== false, cap: capStyle(),
+    const person = needsCutout(s) && cutout(s, end); D.person.hidden = !person; D.person.style.filter = GRADES[s.grade || ''][1];
+    if (person && D.personVideo.src !== person) D.personVideo.src = person; else if (!person) D.personVideo.pause();
+    drawScene = RC.build({ frame: D.frame, bg: D.bg, box: D.box, fit: D.boxFit, person: D.person, under: D.under, over: D.over, caps: D.caps, graded: s.grade ? D.graded : null }, {
+      ...s, W, H, dur: end - s.start, waiting: !person, head: P.edit.head || [.5, .29], backdrop: b.backdrop || 'night', accent: b.accent, motion: b.motion, images: (s.images || stills(b)).map(f => P.base + f), playing: () => playing, captions: b.captions !== false && s.captions !== false, cap: capStyle(),
       words: wordsIn(s.start, end).map(w => ({ text: w.text, at: Math.max(0, w.start - s.start) })),
       photos: b.photos.filter(p => p.at < end && p.at + p.dur > s.start).map(p => ({ src: P.base + p.file, clip: isClip(p.file), style: p.style || 'full', at: p.at - s.start, dur: p.dur })) });
-    D.note.textContent = s.visual === 'behind' ? 'The words go behind you in the finished video' : `${W} × ${H}, 30 fps`;
+    const missing = needsCutout(s) && !person; D.note.textContent = missing ? 'You get cut out in the finished video' : `${W} × ${H}, 30 fps`; D.show.hidden = !missing;
   }
   // the same sum as camera() in studio.py
   const f = (T - s.start) * 30, [fx, fy] = P.edit.focus || [.5, .4]; let z = s.zoom === 'punch' ? 1.18 : s.zoom === 'push' ? 1 + .12 * clamp(f / ((end - s.start) * 30), 0, 1) : 1;
   if (s.enter === 'zoom') z *= 1 + .25 * (1 - clamp(f / 12, 0, 1)) ** 3;
-  D.video.style.transformOrigin = `${fx * 100}% ${fy * 100}%`; D.video.style.transform = z === 1 ? '' : `scale(${z.toFixed(5)})`;
+  D.video.style.transformOrigin = `${fx * 100}% ${fy * 100}%`; D.video.style.transform = z === 1 ? '' : `scale(${z.toFixed(5)})`; D.personVideo.style.transformOrigin = D.video.style.transformOrigin; D.personVideo.style.transform = D.video.style.transform; followPerson(T - s.start);
   drawScene(T - s.start); D.code.textContent = code(T);
   const x = T * pps(); D.head.style.left = x + 'px';
   if (follow && (x > D.lanes.scrollLeft + D.lanes.clientWidth - 40 || x < D.lanes.scrollLeft)) D.lanes.scrollLeft = x - 60;
@@ -155,10 +171,12 @@ function panel(name, color, extra, cls = '') { const body = el('div', { classNam
 function layout() {
   const [W, H] = SIZES[P.edit.format], full = 'rc-full';
   D.video = el('video', { className: full, src: voice(), preload: 'auto', playsInline: true });
-  D.graded = el('div', { className: full }); D.under = el('div', { className: full }); D.over = el('div', { className: full }); D.caps = el('div', { className: full });
-  D.frame = el('div', { className: full }, D.video, D.graded, D.under, D.over);
+  D.graded = el('div', { className: full }); D.under = el('div', { className: full }); D.over = el('div', { className: full }); D.caps = el('div', { className: full + ' rc-caps' }); D.bg = el('div', { className: full });
+  D.personVideo = el('video', { className: full, muted: true, preload: 'auto', playsInline: true }); D.person = el('div', { className: 'rc-person', hidden: true }, D.personVideo);
+  D.boxFit = el('div', { className: 'rc-fit' }, D.video, D.graded); D.box = el('div', { className: 'rc-box' }, D.boxFit);
+  D.frame = el('div', { className: full }, D.bg, D.box, D.under, D.person, D.over);
   D.canvas = el('div', { className: 'rc-canvas' + (W > H ? '' : ' rc-tall'), style: `width:${W}px;height:${H}px` }, D.frame, D.caps);
-  D.holder = el('div', { className: 'holder' }, D.canvas); D.fit = el('div', { className: 'fit' }, D.holder); D.note = el('span');
+  D.holder = el('div', { className: 'holder' }, D.canvas); D.fit = el('div', { className: 'fit' }, D.holder); D.note = el('span'); D.show = btn('Show it now', makeCutout, '', { hidden: true, title: 'Takes a few seconds for each second of the scene' });
   const add = guard(async () => { const f = await S.pickFiles('photos'); if (f.length) await addPhotos(f); });
   let photos, script, motion, sound, color, sc;
   [photos, D.photos] = panel('Pictures', 'photos', btn('Add', add, 'bare', { ariaLabel: 'Add pictures or clips' }), 'scroll');
@@ -172,7 +190,7 @@ function layout() {
   const names = [['Cuts', 'ink', 1], ['Pictures', 'photos'], ['Overlay', 'overlay'], ['Subtitles', 'script'], ['Effects', 'sound'], ['Voice', 'sound'], ['Music', 'scenes']];
   view.replaceChildren(el('div', { className: 'desk' + (W > H ? '' : ' tall') },
     el('div', { className: 'panels' }, el('div', { className: 'col' }, photos), el('div', { className: 'col' }, script), el('div', { className: 'col rolls' }, motion, sound), el('div', { className: 'col rolls' }, color, sc)),
-    el('div', { className: 'view' }, D.fit, el('div', { className: 'under-view' }, D.note)),
+    el('div', { className: 'view' }, D.fit, el('div', { className: 'under-view' }, D.note, D.show)),
     el('div', { className: 'time' }, el('div', { className: 'tools' }, btn('Undo', () => travel(undo, redo), 'bare', { id: 'undo' }), btn('Redo', () => travel(redo, undo), 'bare', { id: 'redo' }), el('div', { className: 'mid' }, D.play, D.code, D.total), 'Zoom', D.zoom),
       el('div', { className: 'tracks' }, el('div', { className: 'names' }, names.map(([n, c, big]) => el('div', { className: big ? 'big' : '', style: `--c:var(--${c})` }, n))), D.lanes))));
   new ResizeObserver(() => { if (!P || !D.fit.isConnected) return; const k = Math.min(D.fit.clientWidth / W, D.fit.clientHeight / H); D.holder.style.width = W * k + 'px'; D.holder.style.height = H * k + 'px'; D.canvas.style.transform = `scale(${k})`; drawTracks(); frame(); }).observe(D.fit);
@@ -206,7 +224,7 @@ function placePhoto(file) { const long = isClip(file) && [...D.photos.querySelec
 function drawCaps() {
   const b = P.board, on = b.captions !== false;
   D.capbar.replaceChildren(el('div', { className: 'row' }, check('Subtitles', on, v => edit(x => { x.captions = v; }, '', drawCaps)), on && el('label', { className: 'tick' }, el('input', { type: 'color', value: b.accent, on: { input: e => edit(x => { x.accent = e.target.value; }, 'accent', nothing) } }), 'Highlight')),
-    ...(on ? [el('div', { className: 'row' }, chips({ s: 'S', m: 'M', l: 'L' }, b.cap_size || 'm', v => edit(x => { x.cap_size = v; }, '', drawCaps)), chips({ low: 'Low', middle: 'Middle' }, b.cap_place || 'low', v => edit(x => { x.cap_place = v; }, '', drawCaps)))] : []));
+    ...(on ? [el('div', { className: 'row' }, chips({ s: 'S', m: 'M', l: 'L' }, b.cap_size || 'm', v => edit(x => { x.cap_size = v; }, '', drawCaps)), chips({ low: 'Low', middle: 'Middle' }, b.cap_place || 'low', v => edit(x => { x.cap_place = v; }, '', drawCaps))), check('Box around the spoken word', b.cap_style === 'pill', v => edit(x => { if (v) x.cap_style = 'pill'; else delete x.cap_style; }, '', drawCaps))] : []));
 }
 function drawScript() {
   D.kept.textContent = `${mmss(P.total)} of ${mmss(P.edit.duration)}`;
@@ -241,7 +259,7 @@ function drawMotion() {
   const pts = Array.from({ length: 61 }, (_, i) => `${4 + i * 3.2},${(70 - f(i / 60) * 56).toFixed(1)}`).join(' ');
   const p = document.createElementNS(ns, 'polyline'); for (const [k, v] of Object.entries({ points: pts, fill: 'none', stroke: 'var(--c)', 'stroke-width': 2.5, 'vector-effect': 'non-scaling-stroke' })) p.setAttribute(k, v); g.append(p);
   const set = k => v => edit(b => { b.motion[k] = v; }, 'motion' + k, nothing);
-  D.motion.replaceChildren(g, chips({ soft: 'Soft', snappy: 'Snappy', smooth: 'Smooth', bouncy: 'Bouncy' }, m.ease, v => edit(b => { b.motion.ease = v; })),
+  D.motion.replaceChildren(g, chips({ soft: 'Soft', snappy: 'Snappy', smooth: 'Smooth', bouncy: 'Bouncy' }, m.ease, v => edit(b => { b.motion.ease = v; })), pickOne('Arrives', { rise: 'Rising', words: 'By word', pop: 'Popping in', wipe: 'Wiped in' }, m.enter || 'rise', v => edit(b => { b.motion.enter = v; })),
     slider('Rise', m.rise, 0, 240, 5, v => v + ' px', set('rise')), slider('Blur', m.blur, 0, 30, 1, v => v + ' px', set('blur')), slider('Speed', m.speed, .1, 1.5, .05, v => v.toFixed(2) + ' s', set('speed')));
 }
 function drawSound() {
@@ -261,6 +279,10 @@ function drawColor() {
 const check = (text, on, set) => el('label', { className: 'tick' }, el('input', { type: 'checkbox', checked: !!on, on: { change: e => set(e.target.checked) } }), text);
 
 const pickOne = (label, map, value, set) => el('label', { className: 'pick' }, label, el('select', { on: { change: e => set(e.target.value) } }, Object.entries(map).map(([k, t]) => el('option', { value: k, selected: k === (value || '') }, t))));
+// "Monday, 1,200" → label and number; lines without a number are left out until they have one
+function readRows(text, kind = 'bars') {
+  return text.split('\n').flatMap(l => { const m = l.match(/^(.*?)[\s,:]*(-?[$€£¥]?\d[\d,]*(?:\.\d+)?)\s*%?\s*$/); const value = m && +m[2].replace(/[^\d.-]/g, ''); return m && isFinite(value) && (kind !== 'bars' || value >= 0) ? [{ label: m[1].trim(), value }] : []; }).slice(0, { bars: 6, line: 24, number: 1 }[kind]);
+}
 function drawScenes() {
   const keep = D.scenes.closest('.col').scrollTop;
   D.scenes.replaceChildren(...scenes().map((s, i) => {
@@ -268,8 +290,9 @@ function drawScenes() {
     const n = el('div', { className: 'sc' + (on ? ' on' : '') }, el('button', { type: 'button', ariaExpanded: String(on), on: { click: () => pickScene(s.id) } }, el('span', { className: 'num' }, i + 1), el('span', {}, on ? line : line.slice(0, 60), v !== 'none' && el('small', {}, LOOKS[v]))));
     n.dataset.id = s.id; if (!on) return n;
     const type = (k, label) => el('input', { type: 'text', value: s[k] || '', placeholder: label, ariaLabel: label, maxLength: 140, on: { input: e => edit(() => { if (e.target.value) s[k] = e.target.value; else delete s[k]; }, 'text' + k + s.id, nothing) } });
-    n.append(el('div', { className: 'more' }, chips(LOOKS, v, k => { if ((k === 'wall' || k === 'ring') && !stills(P.board).length) return toast('Add some pictures first.'); edit(() => { s.visual = k; if (NEEDS.includes(k) && !s.text) s.text = line.split(' ').slice(0, k === 'behind' ? 2 : 5).join(' ').replace(/[.,!?]+$/, ''); }); seek(Math.min(s.start + 1, (s.start + sceneEnd(i)) / 2)); }),
-      NEEDS.includes(v) && type('text', v === 'behind' ? 'One to three big words' : 'Text'), v === 'card' && type('subtext', 'Smaller text, optional'),
+    const rows = el('textarea', { rows: 4, value: (s.data || []).map(d => `${d.label}, ${d.value}`).join('\n'), placeholder: 'One per line, like:\nMonday, 12', ariaLabel: 'Chart numbers, one per line', on: { input: () => edit(() => { s.data = readRows(rows.value, s.chart); }, 'data' + s.id, nothing) } });
+    n.append(el('div', { className: 'more' }, chips(LAYOUTS, s.layout || '', k => { edit(() => { if (k) s.layout = k; else delete s.layout; }); seek(Math.min(s.start + 1, (s.start + sceneEnd(i)) / 2)); }), s.layout && pickOne('Backdrop', BACKDROPS, P.board.backdrop || 'night', k => edit(b => { b.backdrop = k; })), el('div', { style: 'height:10px' }), chips(LOOKS, v, k => { if ((k === 'wall' || k === 'ring') && !stills(P.board).length) return toast('Add some pictures first.'); edit(() => { s.visual = k; if (NEEDS.includes(k) && !s.text) s.text = line.split(' ').slice(0, k === 'behind' ? 2 : 5).join(' ').replace(/[.,!?]+$/, ''); }); seek(Math.min(s.start + 1, (s.start + sceneEnd(i)) / 2)); }),
+      NEEDS.includes(v) && type('text', v === 'behind' ? 'One to three big words' : 'Text'), v === 'card' && type('subtext', 'Smaller text, optional'), v === 'chart' && [type('text', 'Title'), chips(CHARTS, s.chart || 'bars', k => edit(() => { s.chart = k; s.data = readRows(rows.value, k); })), rows, type('unit', 'Unit, like $ or %')], s.layout === 'split' && (v === 'none' || v === 'wall' || v === 'ring') && type('text', 'Heading'),
       v === 'behind' && slider('Height', s.y ?? 9, 0, 70, 1, x => x + '%', x => edit(() => { s.y = x; }, 'y' + s.id, nothing)),
       pickOne('Camera', ZOOMS, s.zoom, x => edit(() => { if (x) s.zoom = x; else delete s.zoom; })), pickOne('Starts with', ENTERS, s.enter, x => { edit(() => { if (x) s.enter = x; else delete s.enter; }); seek(s.start + (x ? .1 : 0)); }),
       check('Throw off screen at the end', s.exit, x => edit(() => { if (x) s.exit = 'throw'; else delete s.exit; })), i > 0 && el('div', { style: 'margin-top:8px' }, btn('Join with previous', () => { const prev = scenes()[i - 1].id; edit(b => { b.scenes.splice(i, 1); sel = { scene: prev }; }); }, 'bare'))));
@@ -348,13 +371,14 @@ addEventListener('keydown', guard(async e => {
 // ---------- Claude ----------
 let claude = null;
 const wait = ms => new Promise(r => setTimeout(r, ms));
+const LOOK_KEYS = ['visual', 'text', 'subtext', 'layout', 'chart', 'unit', 'data'];
 async function suggest() {
   pause(); await flush(); const before = clone(P.board), start = snap(), { name } = P; await S.suggest(name); if (P?.name !== name) return;
   const after = (await S.open(name)).board; undo.push(start); redo = [];
   // The edit is already saved. Show it landing piece by piece so it is clear what changed.
   const jobs = [];
   after.scenes.forEach((s, i) => { const o = before.scenes[i]; if (!o || o.id !== s.id) return;
-    if (JSON.stringify([o.visual, o.text, o.subtext]) !== JSON.stringify([s.visual, s.text, s.subtext])) jobs.push(['Overlay', 'overlay', b => Object.assign(b.scenes[i], { visual: s.visual, text: s.text, subtext: s.subtext }), s.id, () => D.scenes.querySelector('.on')]);
+    if (LOOK_KEYS.some(k => JSON.stringify(o[k]) !== JSON.stringify(s[k]))) jobs.push(['Overlay', 'overlay', b => Object.assign(b.scenes[i], Object.fromEntries(LOOK_KEYS.map(k => [k, s[k]]))), s.id, () => D.scenes.querySelector('.on')]);
     if ((o.zoom || '') !== (s.zoom || '')) jobs.push(['Camera', 'scenes', b => { b.scenes[i].zoom = s.zoom; }, s.id, () => D.scenes.querySelector('.on .pick')]);
     if ((o.grade || '') !== (s.grade || '')) jobs.push(['Color', 'color', b => Object.assign(b.scenes[i], { grade: s.grade, reveal: s.reveal }), s.id, () => D.color.querySelector('.on')]); });
   after.fx.forEach(f => { if (!before.fx.some(x => x.id === f.id)) jobs.push(['Sound', 'sound', b => b.fx.push(f), null, () => [...D.inner.querySelectorAll('.fxb')].at(-1)]); });
@@ -371,6 +395,7 @@ async function suggest() {
 }
 async function make() {
   const i = scenes().findIndex(s => NEEDS.includes(s.visual) && !(s.text || '').trim()); if (i >= 0) { pickScene(scenes()[i].id); throw new Error(`Scene ${i + 1} needs some text.`); }
+  const c = scenes().findIndex(s => s.visual === 'chart' && !s.data?.length); if (c >= 0) { pickScene(scenes()[c].id); throw new Error(`Scene ${c + 1} needs numbers for its chart.`); }
   pause(); await flush(); const { name } = P; await S.render(name); if (P?.name !== name) return; P.final = (await S.open(name)).final; drawBar(); finished();
 }
 function finished() {
