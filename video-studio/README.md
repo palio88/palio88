@@ -21,6 +21,9 @@ One screen: script, pictures, motion, sound, color and scenes around a live prev
 - **Thumbnail** puts your words behind a cutout of you; drag either to move it. Saved in `Finished/`.
 - **YouTube text** has Claude suggest titles, a description and chapters from the script.
 - Wide recordings are reframed around the speaker when you choose Shorts or Square.
+- **Notes:** write what you want in plain words ("under 45 seconds, upbeat, beach photo when I mention the trip").
+  **Let Claude edit** follows them: it can cut lines, place pictures by file name, and set captions, motion and visuals,
+  and it tells you what it couldn't do. It can't see the pictures, so give them clear names.
 - **Let Claude edit** fills in visuals and sounds; one Undo takes it all back.
 - Space plays, arrows step a frame, Delete removes the selected item, Cmd/Ctrl+Z undoes.
 
@@ -38,14 +41,20 @@ graphics card, expect a minute or more per such scene, both there and in the fin
 **Share it:** install it on each computer, connect both to the same drive, and choose the same folder on first launch.
 Everyone who can open that folder sees the same videos; nobody else can. The drive holds:
 
+    Drop here/  one folder per video: the recording, pictures, clips, a song, notes
     Projects/   recordings, cuts and work in progress
     Finished/   finished videos, each with a .srt captions file for YouTube Studio
+
+**Editing for someone else:** they copy a folder into `Drop here`, from any computer or phone that can reach the drive;
+they don't need the app. It shows up under **Ready to edit** once it has finished copying. **Bring in** copies it into a
+new video and leaves the originals alone. Files added later are offered as new files. Notes can be `.txt`, `.md`, `.rtf`
+(TextEdit) or `.docx` (Word), not `.pages`.
 
 Editing runs on the computer you are using, so the drive must be mounted as a normal folder (in Finder or File
 Explorer). One computer at a time can work on a given video.
 
-"Let Claude edit" uses the Claude Code installed and signed in on that computer, and sends it the transcript, never
-the video. Each person should use their own account. Everything else works without Claude.
+"Let Claude edit" uses the Claude Code installed and signed in on that computer, and sends it the transcript, your notes
+and the names of your pictures, never the video or the pictures. Each person should use their own account. Everything else works without Claude.
 
 To update, run the installer again. To remove it, delete the app and the `Rough Cut Engine` folder in
 `~/Library/Application Support` (Mac) or `%LOCALAPPDATA%\Rough Cut` (Windows). Your videos are not touched.

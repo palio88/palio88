@@ -14,7 +14,7 @@ const code = t => { const f = Math.round(t * 100); return `${String(Math.floor(f
 function toast(msg) { $('toast').textContent = msg; $('toast').hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { $('toast').hidden = true; }, 8000); }
 $('toast').onclick = () => { $('toast').hidden = true; };
 const guard = f => async (...a) => { try { return await f(...a); } catch (e) { toast(e.message); } };
-const dialog = (cls, ...kids) => { const d = $('dialog'); d.className = cls; d.replaceChildren(...kids); d.showModal(); return d; };
+const dialog = (cls, ...kids) => { const d = $('dialog'); d.className = cls; d.replaceChildren(...kids.filter(Boolean)); d.showModal(); return d; };
 
 let P = null;          // the open project
 let job = null;        // what the engine is doing
@@ -30,10 +30,63 @@ async function home() {
   if (!h.ok) return view.replaceChildren(el('div', { className: 'home-page' }, el('div', { className: 'empty' }, el('h1', {}, 'Your video folder is offline'),
     el('p', {}, `${h.library} can't be reached. Connect to your drive, then reload.`), el('div', { className: 'row' }, btn('Reload', home, 'go'), btn('Choose another folder', pick)))));
   const start = async () => { const f = await S.pickFootage(); if (f) setup(f); };
-  view.replaceChildren(el('div', { className: 'home-page' }, el('div', { className: 'top' }, el('h1', {}, 'Videos'), btn('New video', start, 'go', { id: 'new' })),
+  const ready = el('section', { className: 'ready', hidden: true });
+  view.replaceChildren(el('div', { className: 'home-page' }, ready, el('div', { className: 'top' }, el('h1', {}, 'Videos'), btn('New video', start, 'go', { id: 'new' })),
     h.projects.length ? el('div', { className: 'grid' }, h.projects.map(p => el('button', { className: 'proj', on: { click: guard(() => open(p.name)) } }, el('img', { src: p.thumb || '', alt: '' }), el('b', {}, p.title), el('span', { className: 'num' }, `${mmss(p.duration)}, ${p.step === 'Finished' ? 'finished' : 'in progress'}`))))
       : el('div', { className: 'empty' }, el('h1', {}, 'Drop a recording here'), el('p', {}, 'Rough Cut takes out the pauses, writes the subtitles and lays everything on a timeline.')),
-    el('div', { className: 'where' }, h.library, btn('Change', pick, 'bare'))));
+    el('div', { className: 'where' }, h.library, btn('Change', pick, 'bare'), btn('Open Drop here', () => S.openDrop(), 'bare'))));
+  watchDrops(ready);
+}
+// ---------- ready to edit ----------
+const many = (n, one, more = one + 's') => n ? `${n} ${n > 1 ? more : one}` : '';
+const contents = files => { const n = k => files.filter(f => f.kind === k).length; return [many(n('video'), 'video'), many(n('picture'), 'picture'), many(n('music'), 'song'), n('notes') && 'notes'].filter(Boolean).join(', '); };
+async function watchDrops(box) {
+  let last = '';
+  while (box.isConnected) {
+    if (!job && !document.hidden) {
+      const list = await S.drops().catch(() => []), key = JSON.stringify(list);
+      if (key !== last && box.isConnected) {
+        last = key; box.hidden = !list.length;
+        box.replaceChildren(el('h1', {}, 'Ready to edit'), el('div', { className: 'drops' }, list.map(d => {
+          const video = d.project || d.files.some(f => f.kind === 'video'), state = !d.settled ? 'Checking that everything has arrived' : !video ? 'No video in this folder yet' : d.project ? `New files: ${contents(d.files) || 'nothing Rough Cut can use'}` : contents(d.files);
+          return el('div', { className: 'drop' }, el('div', {}, el('b', {}, d.title), el('span', {}, state)), btn(d.project ? 'Add to video' : 'Bring in', () => bringIn(d), 'go', { disabled: !d.settled || !video }));
+        })));
+      }
+    }
+    await wait(2500);
+  }
+}
+async function bringIn(d) {
+  const of = k => d.files.filter(f => f.kind === k), label = f => f.rel || d.folder, size = f => f.size > 1e9 ? `${(f.size / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(f.size / 1e6))} MB`;
+  const notes = of('notes').length ? await S.dropNotes({ folder: d.folder, files: of('notes').map(f => f.rel) }).catch(e => { toast(e.message); return ''; }) : '';
+  const videos = of('video').sort((a, b) => b.size - a.size), pictures = of('picture'), songs = of('music'), other = of('other'), off = new Set();
+  const title = el('input', { type: 'text', value: d.title, maxLength: 80 }), note = el('textarea', { rows: 5, value: notes, maxLength: 8000, placeholder: 'Like: a Short under 45 seconds, upbeat, use the beach photos' });
+  const rec = el('select', { on: { change: () => list() } }, videos.map(f => el('option', { value: f.rel }, `${label(f)} (${size(f)})`)));
+  const song = el('select', {}, songs.map(f => el('option', { value: f.rel }, f.rel)), el('option', { value: '' }, 'No music')), box = el('div', { className: 'picks' });
+  const usable = () => [...videos.filter(f => d.project || f.rel !== rec.value), ...pictures];
+  const list = () => box.replaceChildren(...usable().map(f => check(f.rel, !off.has(f.rel), v => { v ? off.delete(f.rel) : off.add(f.rel); })));
+  list();
+  const short = /\b(shorts?|reels?|tiktok|vertical|portrait)\b/i.test(notes), auto = el('input', { type: 'checkbox', checked: !!notes });
+  const shape = (v, name, w, h, checked) => el('label', {}, el('input', { type: 'radio', name: 'shape', value: v, checked }), el('i', { style: `width:${w}px;height:${h}px` }), name);
+  const field = (name, n) => el('label', { className: 'field' }, el('span', {}, name), n);
+  const dlg = dialog('bring', el('form', { on: { submit: guard(async e => {
+    e.preventDefault(); const format = dlg.querySelector('[name=shape]:checked')?.value, edit = auto.checked; dlg.close(); view.firstChild.inert = true;
+    try {
+      const got = await S.bring({ folder: d.folder, project: d.project, title: title.value, format, recording: rec.value, extras: usable().filter(f => !off.has(f.rel)).map(f => f.rel), music: song.value, notes: note.value });
+      await open(got.name); if (got.skipped.length) toast(`These couldn't be used: ${got.skipped.join(', ')}`);
+    } catch (err) { await home(); throw err; } finally { if (view.firstChild) view.firstChild.inert = !!job; }
+    if (edit) await suggest();
+  }) } }, el('h1', {}, d.project ? `Add to ${d.title}` : 'Bring in a video'),
+    !d.project && [field('Name', title), videos.length > 1 && field('Recording to edit', rec), el('fieldset', { className: 'shapes', ariaLabel: 'Shape' }, shape('landscape', 'YouTube', 72, 41, !short), shape('portrait', 'Shorts', 37, 66, short), shape('square', 'Square', 52, 52))],
+    usable().length > 0 && el('div', { className: 'field' }, el('span', {}, 'Pictures and clips'), box), songs.length > 0 && field('Music', song),
+    (!d.project || notes) && field('Notes', note), other.length > 0 && el('p', {}, `Rough Cut can't use: ${other.map(f => f.rel).join(', ')}`),
+    el('label', { className: 'tick' }, auto, 'Let Claude edit it next'),
+    el('div', { className: 'row' }, el('button', { className: 'go' }, d.project ? 'Add' : 'Bring in'), btn('Cancel', () => dlg.close()))));
+}
+function notesBox() {
+  const t = el('textarea', { rows: 9, value: P.notes || '', maxLength: 8000, ariaLabel: 'Notes', placeholder: 'Like: under 45 seconds, upbeat, show the beach photos when I talk about the trip' });
+  const keep = async () => { P.notes = await S.saveNotes({ name: P.name, text: t.value }); d.close(); };
+  const d = dialog('bring', el('h1', {}, 'Notes'), el('p', {}, 'Claude follows these when you press Let Claude edit.'), t, el('div', { className: 'row' }, btn('Save and let Claude edit', async () => { await keep(); await suggest(); }, 'go'), btn('Save', keep), btn('Cancel', () => d.close())));
 }
 function setup(file) {
   const title = el('input', { type: 'text', value: file.split(/[\\/]/).pop().replace(/\.[^.]+$/, ''), maxLength: 80 });
@@ -207,7 +260,7 @@ function drawBar() {
   const bar = $('bar'), logo = el('button', { className: 'home', ariaLabel: 'All videos', title: 'All videos', id: 'brand', disabled: !!job, on: { click: guard(home) } }, el('img', { src: 'icon.png', alt: '' }));
   const status = job && el('div', { className: 'status', role: 'status' }, el('i'), el('span', {}, job.what), el('progress', job.total > 1 ? { max: job.total, value: job.done } : {}), btn('Stop', () => S.stop(), '', { id: 'stop' }));
   if (!P) return bar.replaceChildren(logo, el('b', {}, 'Rough Cut'), el('div', { className: 'gap' }), status || '');
-  bar.replaceChildren(logo, el('b', {}, P.edit.title), el('div', { className: 'gap' }), ...(status ? [status] : [claude || '', P.final ? btn('Watch last version', () => finished(), 'bare') : '', btn('Thumbnail', thumbnail, 'bare'), btn('YouTube text', youtube, 'bare'), btn('Let Claude edit', suggest, '', { disabled: !!claude }), btn('Make video', make, 'go', { disabled: !!claude })]));
+  bar.replaceChildren(logo, el('b', {}, P.edit.title), el('div', { className: 'gap' }), ...(status ? [status] : [claude || '', P.final ? btn('Watch last version', () => finished(), 'bare') : '', btn('Thumbnail', thumbnail, 'bare'), btn('YouTube text', youtube, 'bare'), btn('Notes', notesBox, 'bare'), btn('Let Claude edit', suggest, '', { disabled: !!claude }), btn('Make video', make, 'go', { disabled: !!claude })]));
   if ($('undo')) { $('undo').disabled = !undo.length; $('redo').disabled = !redo.length; }
 }
 
@@ -373,15 +426,15 @@ let claude = null;
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const LOOK_KEYS = ['visual', 'text', 'subtext', 'layout', 'chart', 'unit', 'data'];
 async function suggest() {
-  pause(); await flush(); const before = clone(P.board), start = snap(), { name } = P; await S.suggest(name); if (P?.name !== name) return;
-  const after = (await S.open(name)).board; undo.push(start); redo = [];
+  pause(); await flush(); const before = clone(P.board), start = snap(), { name } = P; const said = await S.suggest(name); if (P?.name !== name) return;
+  const fresh = await S.open(name), after = fresh.board; undo.push(start); redo = [];
   // The edit is already saved. Show it landing piece by piece so it is clear what changed.
-  const jobs = [];
-  after.scenes.forEach((s, i) => { const o = before.scenes[i]; if (!o || o.id !== s.id) return;
+  const jobs = [], recut = JSON.stringify(fresh.map) !== JSON.stringify(P.map);
+  if (!recut) after.scenes.forEach((s, i) => { const o = before.scenes[i]; if (!o || o.id !== s.id) return;
     if (LOOK_KEYS.some(k => JSON.stringify(o[k]) !== JSON.stringify(s[k]))) jobs.push(['Overlay', 'overlay', b => Object.assign(b.scenes[i], Object.fromEntries(LOOK_KEYS.map(k => [k, s[k]]))), s.id, () => D.scenes.querySelector('.on')]);
     if ((o.zoom || '') !== (s.zoom || '')) jobs.push(['Camera', 'scenes', b => { b.scenes[i].zoom = s.zoom; }, s.id, () => D.scenes.querySelector('.on .pick')]);
     if ((o.grade || '') !== (s.grade || '')) jobs.push(['Color', 'color', b => Object.assign(b.scenes[i], { grade: s.grade, reveal: s.reveal }), s.id, () => D.color.querySelector('.on')]); });
-  after.fx.forEach(f => { if (!before.fx.some(x => x.id === f.id)) jobs.push(['Sound', 'sound', b => b.fx.push(f), null, () => [...D.inner.querySelectorAll('.fxb')].at(-1)]); });
+  if (!recut) after.fx.forEach(f => { if (!before.fx.some(x => x.id === f.id)) jobs.push(['Sound', 'sound', b => b.fx.push(f), null, () => [...D.inner.querySelectorAll('.fxb')].at(-1)]); });
   claude = el('div', { className: 'status' }, el('i'), 'Claude is editing'); drawBar(); view.firstChild.inert = true; const cur = {};
   try { for (const [label, color, apply, id, target] of jobs.slice(0, 24)) {
     apply(P.board); built = null; if (id) { sel = { scene: id }; seek(Math.min(scenes().find(x => x.id === id).start + .8, P.total)); } drawPanels(); drawTracks(); frame(); if (id) D.scenes.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
@@ -390,6 +443,11 @@ async function suggest() {
   } } finally {
     Object.values(cur).forEach(c => { c.style.opacity = 0; setTimeout(() => c.remove(), 450); }); claude = null; view.firstChild.inert = false;
     await load(name); built = null; drawAll();
+  }
+  if (said?.reply) {
+    const d = dialog('bring', el('h1', {}, 'Claude followed the notes'), el('p', {}, said.reply), said.cut > 0 && el('p', {}, `${many(said.cut, 'line')} cut. The video is now ${mmss(P.total)}.`), said.over && el('p', {}, `That is still over the ${mmss(said.limit)} the notes ask for. Untick more lines in the script.`),
+      el('p', {}, 'Undo takes it all back.'), el('div', { className: 'row' }, btn('Check it', () => d.close(), 'go')));
+    return;
   }
   toast(jobs.length ? `Claude made ${jobs.length} change${jobs.length > 1 ? 's' : ''}. Undo takes them all back.` : 'Claude left it as it is.');
 }

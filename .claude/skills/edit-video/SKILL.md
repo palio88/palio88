@@ -42,6 +42,8 @@ Clips work anywhere in `photos`, not in `wall`/`ring`. Add files with `asset <na
 `publish <name>` drafts YouTube titles, description and chapters into `publish.json`; `still <name> --at <seconds of the
 recording>` saves a frame and a cutout of the speaker in `thumbnail/`.
 
+If the project has a `notes.txt`, it holds what the person wants from the edit: follow it, and say what you couldn't do.
+
 Scenes: A scene runs until the next one's `start`,
 in seconds of the cut; the first starts at 0. Line starts up with `cut-words.json`.
 

@@ -73,13 +73,85 @@ function cutouts(d) {
   if (!fs.existsSync(d)) return {};
   return Object.fromEntries(fs.readdirSync(d).filter(n => n.endsWith('.json')).map(n => [n.slice(0, -5), { pieces: readJson(path.join(d, n), []), url: url(path.join(d, n.slice(0, -5) + '.webm')) }]));
 }
+// ---------- the drop folder: one folder per video, filled by anyone who can reach the drive ----------
+const DROP = 'Drop here', dropRoot = () => path.join(library(), DROP), seen = new Map();
+const KINDS = [['video', /\.(mp4|mov|m4v|mkv|webm|avi|mts)$/i], ['picture', /\.(jpe?g|png|webp|heic|heif|gif|tiff?)$/i], ['music', /\.(mp3|m4a|wav|aac|flac|ogg)$/i], ['notes', /\.(txt|md|rtf|docx)$/i]];
+const kindOf = f => (KINDS.find(([, re]) => re.test(f)) || ['other'])[0];
+async function walk(root, rel = '', depth = 0) {
+  const out = [];
+  for (const e of await fs.promises.readdir(path.join(root, rel), { withFileTypes: true })) {
+    if (/^[.~@]|^(Thumbs\.db|desktop\.ini)$|\.(tmp|part|crdownload|download)$/i.test(e.name)) continue; // system files and unfinished downloads
+    const r = path.join(rel, e.name);
+    if (e.isDirectory()) { if (depth < 4) out.push(...await walk(root, r, depth + 1)); }
+    else if (e.isFile()) out.push({ rel: r, kind: kindOf(r), size: (await fs.promises.stat(path.join(root, r))).size });
+  }
+  return out;
+}
+// What each project already took from the drop folder, so nothing is offered twice.
+function taken() {
+  const root = path.join(library(), 'Projects'), out = {};
+  for (const n of fs.existsSync(root) ? fs.readdirSync(root).filter(x => NAME.test(x)) : []) {
+    const d = readJson(path.join(root, n, 'drop.json'), null); if (d) out[d.folder] = { project: n, files: new Set(d.files) };
+  }
+  return out;
+}
+const stamp = f => f.rel + '|' + f.size;
+async function drops() {
+  if (!library() || !fs.existsSync(library())) return [];
+  const root = dropRoot(), had = taken(), out = [];
+  let list; try { fs.mkdirSync(root, { recursive: true }); list = await fs.promises.readdir(root, { withFileTypes: true }); } catch { return []; }
+  for (const e of list) {
+    if (/^[.~@]/.test(e.name)) continue;
+    let files; const whole = e.isDirectory();
+    try { files = whole ? await walk(path.join(root, e.name)) : kindOf(e.name) === 'video' ? [{ rel: '', kind: 'video', size: fs.statSync(path.join(root, e.name)).size }] : []; } catch { continue; } // moved while looking
+    const old = had[e.name], fresh = files.filter(f => !old || !old.files.has(stamp(f)));
+    if (!fresh.length) continue;
+    // A copy over the network can take minutes. Wait until nothing has grown for a few seconds.
+    const sig = files.map(stamp).join('\n'), was = seen.get(e.name), now = Date.now();
+    if (!was || was.sig !== sig) seen.set(e.name, { sig, at: now });
+    out.push({ folder: e.name, title: whole ? e.name : e.name.replace(/\.[^.]+$/, ''), project: old?.project || null, files: fresh,
+      settled: files.every(f => f.size > 0) && now - seen.get(e.name).at >= 4000 });
+  }
+  return out.sort((a, b) => a.title.localeCompare(b.title));
+}
+function dropFile(folder, rel) {
+  const root = path.resolve(dropRoot()), f = path.resolve(root, folder, rel);
+  if (!f.startsWith(root + path.sep)) throw new Error('That file is outside the drop folder.');
+  return f;
+}
+const readNotes = files => files.length ? studio('Reading the notes', ['notes', '--', ...files]) : '';
 const api = {
+  drops,
+  dropNotes({ folder, files }) { return readNotes(files.map(f => dropFile(folder, f))); },
+  openDrop() { fs.mkdirSync(dropRoot(), { recursive: true }); return shell.openPath(dropRoot()); },
+  // Copies one dropped folder into a new project, or its new files into the project made from it. Her files are only read.
+  async bring({ folder, project, title, format, recording, extras, music, notes }) {
+    const entry = (await drops()).find(d => d.folder === folder); if (!entry) throw new Error('That folder is no longer there.');
+    if (!entry.settled) throw new Error('Files are still being copied in. Try again in a moment.');
+    const name = project || await api.create({ file: dropFile(folder, recording), title, format }), f = x => path.join(dir(name), x), skipped = [], pool = [];
+    let song = null;
+    const mark = files => writeJson(f('drop.json'), { folder, files: [...new Set([...readJson(f('drop.json'), { files: [] }).files, ...files.map(stamp)])] });
+    if (!project) mark(entry.files.filter(x => x.rel === recording)); // if this is stopped now, the rest is offered as new files
+    for (const rel of extras) try { pool.push(...await studio('Bringing in ' + path.basename(rel), ['asset', '--', name, dropFile(folder, rel)])); } catch (e) { if (e.message === 'Stopped.') throw e; skipped.push(path.basename(rel)); }
+    if (music) try { [song] = await studio('Bringing in ' + path.basename(music), ['asset', '--music', '--', name, dropFile(folder, music)]); } catch (e) { if (e.message === 'Stopped.') throw e; skipped.push(path.basename(music)); }
+    const board = readJson(f('storyboard.json'), null); if (!board) throw new Error('This video could not be opened.');
+    board.pool = [...(board.pool || []), ...pool]; if (song) board.music = song;
+    writeJson(f('storyboard.json'), board);
+    if (notes?.trim()) fs.writeFileSync(f('notes.txt'), notes.trim().slice(0, 8000) + '\n');
+    mark(entry.files);
+    return { name, skipped };
+  },
+  saveNotes({ name, text }) {
+    const f = path.join(dir(name), 'notes.txt'), t = String(text).trim().slice(0, 8000);
+    if (t) fs.writeFileSync(f, t + '\n'); else fs.rmSync(f, { force: true });
+    return t;
+  },
   home() {
     const lib = library(), ok = !!lib && fs.existsSync(lib);
     let projects = [];
     if (ok) {
       const root = path.join(lib, 'Projects');
-      fs.mkdirSync(root, { recursive: true });
+      fs.mkdirSync(root, { recursive: true }); fs.mkdirSync(dropRoot(), { recursive: true });
       projects = fs.readdirSync(root).filter(n => NAME.test(n)).flatMap(name => {
         const d = path.join(root, name), edit = readJson(path.join(d, 'edit.json'), null);
         if (!edit) return [];
@@ -94,12 +166,12 @@ const api = {
     const d = dir(name), f = x => path.join(d, x);
     return { name, base: pathToFileURL(d).href + '/', edit: readJson(f('edit.json')), board: readJson(f('storyboard.json'), null),
       words: readJson(f('words.json'), []), map: readJson(f('cut-map.json'), null), peaks: readJson(f('work/peaks.json'), []),
-      proxy: url(f('work/proxy.mp4')), cutouts: cutouts(f('work/cutout')), clean: url(f('work/proxy-clean.mp4')), publish: readJson(f('publish.json'), null), final: url(f('final.mp4')) };
+      proxy: url(f('work/proxy.mp4')), cutouts: cutouts(f('work/cutout')), clean: url(f('work/proxy-clean.mp4')), publish: readJson(f('publish.json'), null), notes: fs.existsSync(f('notes.txt')) ? fs.readFileSync(f('notes.txt'), 'utf8').trim() : '', final: url(f('final.mp4')) };
   },
   async pickFiles(kind) {
     const music = kind === 'music';
     const r = await dialog.showOpenDialog(win, { properties: music ? ['openFile'] : ['openFile', 'multiSelections'], filters: [music
-      ? { name: 'Music', extensions: ['mp3', 'm4a', 'wav', 'aac', 'flac', 'ogg'] } : { name: 'Pictures and clips', extensions: ['jpg', 'jpeg', 'png', 'webp', 'heic', 'gif', 'tif', 'tiff', 'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', 'mts'] }] });
+      ? { name: 'Music', extensions: ['mp3', 'm4a', 'wav', 'aac', 'flac', 'ogg'] } : { name: 'Pictures and clips', extensions: ['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif', 'gif', 'tif', 'tiff', 'mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi', 'mts'] }] });
     return r.canceled ? [] : r.filePaths;
   },
   async addFiles({ name, files, music }) {
@@ -113,7 +185,7 @@ const api = {
   async pickLibrary() {
     const r = await dialog.showOpenDialog(win, { title: 'Choose your video folder', buttonLabel: 'Use this folder', properties: ['openDirectory', 'createDirectory'] });
     if (r.canceled) return null;
-    for (const s of ['Projects', 'Finished']) fs.mkdirSync(path.join(r.filePaths[0], s), { recursive: true });
+    for (const s of [DROP, 'Projects', 'Finished']) fs.mkdirSync(path.join(r.filePaths[0], s), { recursive: true });
     writeJson(settingsFile(), { library: r.filePaths[0] });
     return r.filePaths[0];
   },
